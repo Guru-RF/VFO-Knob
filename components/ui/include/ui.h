@@ -229,6 +229,10 @@ int32_t ui_take_step_request(void);
 /* A tap landed on the PTT pill. Consumed by the caller. */
 bool ui_take_ptt_tap(void);
 
+/* With the PTT held to transmit (net_prov_ptt_hold): +1, the slab pressed
+ * and held -- key; -1, the finger lifted -- unkey; 0, nothing. Consumed. */
+int8_t ui_take_ptt_hold(void);
+
 /* A press held half a second on the slab, where the radio has a choice of
  * antennas (n_ant), opens their editor instead of keying -- receive antenna
  * first, then the transmit antenna where there is one -- and the motor says

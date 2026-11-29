@@ -162,6 +162,7 @@ bool wallclock_now(struct tm *local, struct tm *utc, uint16_t *ms)
 }
 uint32_t wallclock_age_s(void) { return clock_set ? 60 : UINT32_MAX; }
 bool net_prov_clock24(void) { return true; }
+bool net_prov_ptt_hold(void) { return false; }
 static uint8_t ck_face;
 static bool    ck_sec = true;
 uint8_t net_prov_clock_face(void) { return ck_face; }

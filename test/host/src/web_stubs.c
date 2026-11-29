@@ -81,6 +81,9 @@ void net_prov_save_sat_track(uint8_t track) { if (track <= 2) s_sat_track = trac
 static bool s_lock_ptt;
 bool net_prov_lock_ptt(void) { return s_lock_ptt; }
 void net_prov_save_lock_ptt(bool keys) { s_lock_ptt = keys; }
+static bool s_ptt_hold;
+bool net_prov_ptt_hold(void) { return s_ptt_hold; }
+void net_prov_save_ptt_hold(bool hold) { s_ptt_hold = hold; }
 static bool s_turned;
 bool net_prov_turned(void) { return s_turned; }
 void net_prov_save_turned(bool turned) { s_turned = turned; }

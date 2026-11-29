@@ -1561,6 +1561,17 @@ static bool  s_ptt_armed;            /* a press on the slab, in receive: see tou
  * A flicker is a few tens of ms; a deliberate second tap is well over this. */
 #define PTT_REARM_MS 150
 static uint32_t s_released_at;       /* lv_tick of the last release */
+/* Hold to transmit (net_prov_ptt_hold, the configuration page): the slab
+ * keys once a press has stayed PTT_HOLD_KEY_MS in place -- a swipe begun on
+ * it keys nothing -- and unkeys as the finger lifts. The glass loses a finger
+ * now and then for a few tens of ms, so the unkey waits PTT_REARM_MS: back
+ * sooner, in place, and the over goes on. Explicit key and unkey, never a
+ * toggle: a lift can only ever stop a transmission. */
+#define PTT_HOLD_KEY_MS 100
+static int8_t   s_ptt_hold_req;      /* +1 key, -1 unkey: ui_take_ptt_hold() */
+static bool     s_hold_arm;          /* a slab press, keying once it has stayed */
+static bool     s_hold_down;         /* ...keyed, the finger still on the slab */
+static uint32_t s_hold_up;           /* tick_mark of its lift, unkeying soon; 0 none */
 /* A press held on the slab opens the antennas, where the radio has a choice
  * of them (pressing_cb): long enough to be no tap, short enough not to keep
  * the finger waiting -- and a press held that long keys nothing, whatever
@@ -7500,6 +7511,22 @@ static void pressing_cb(lv_event_t *e)
 {
     (void)e;
     const uint32_t held = lv_tick_elaps(s_pressed_at);
+    /* Hold to transmit: a slab press that has stayed, in place, keys. Not a
+     * swipe on its way, nor with a question or an editor come up meanwhile,
+     * nor with the link gone. */
+    if (s_hold_arm && held >= PTT_HOLD_KEY_MS) {
+        s_hold_arm = false;
+        lv_point_t q = s_press_pt;
+        lv_indev_t *indev = lv_indev_active();
+        if (indev) lv_indev_get_point(indev, &q);
+        if (!s_gestured && in_place(q, s_press_pt) && s_edit == ED_NONE && !s_asking &&
+            s_last.link_ok) {
+            s_hold_down    = true;
+            s_ptt_hold_req = 1;
+        } else {
+            note("PTT hold: not keyed, the press moved or the face changed");
+        }
+    }
     /* Held on the slab this long, towards the antennas, a press is no tap,
      * whatever comes of it: it keys nothing -- with an editor or a question
      * come up meanwhile too, which keep the antennas shut. */
@@ -7583,6 +7610,17 @@ static void release_cb(lv_event_t *e)
     s_press_picker = false;
     s_press_card   = false;
     s_press_tcm    = false;
+    /* Hold to transmit: the lift unkeys, PTT_REARM_MS from now (slab_cb) --
+     * unless the finger is back sooner (touch_cb). A press too short to have
+     * keyed is nothing. */
+    if (s_hold_arm || s_hold_down) {
+        s_hold_arm = false;
+        if (s_hold_down) {
+            s_hold_down = false;
+            s_hold_up   = tick_mark(s_released_at);
+        }
+        return;
+    }
     /* A press on the PTT slab in receive: a tap keys, a swipe does not --
      * and, with the antennas a hold away, a release may be the glass's. */
     if (s_ptt_armed || s_press_ant) {
@@ -7667,6 +7705,11 @@ static void slab_cb(lv_timer_t *t)
 {
     (void)t;
     if (s_slab_wait && lv_tick_elaps(s_slab_wait) >= PTT_REARM_MS) slab_wait_settle();
+    /* Hold to transmit: the finger has stayed off -- the over ends. */
+    if (s_hold_up && lv_tick_elaps(s_hold_up) >= PTT_REARM_MS) {
+        s_hold_up      = 0;
+        s_ptt_hold_req = -1;
+    }
 }
 
 /* A swipe. Down chooses what is heard: LOCAL or a web SDR, and then, on a
@@ -7781,6 +7824,7 @@ static void touch_cb(lv_event_t *e)
     s_gestured   = false;
     s_ptt_armed  = false;
     s_press_ant  = false;
+    s_hold_arm   = false;
 #if GEAR_FACE
     /* The compass, the radar, the clock and the weather have no S-meter:
      * the gear brings the card with a tap (tap), and held PICKER_HOLD_MS
@@ -7939,6 +7983,37 @@ static void touch_cb(lv_event_t *e)
          * blocks (pressing_cb); a tap there is nothing. */
         s_press_tcm = true;
         return;
+#endif
+#if !PHONE_FACE
+        /* Hold to transmit (the configuration page's choice): see
+         * PTT_HOLD_KEY_MS. No antennas on a hold here -- a swipe down brings
+         * them still. */
+        if (net_prov_ptt_hold()) {
+            /* The glass lost the finger of an over for a moment: back in
+             * place, the over goes on; anywhere else, it ends now. */
+            if (s_hold_up) {
+                s_hold_up = 0;
+                if (in_place(p, s_slab_pt)) {
+                    s_hold_down = true;
+                    note("PTT hold: the finger back after %u ms, still on the air",
+                         (unsigned)lv_tick_elaps(s_released_at));
+                } else {
+                    s_ptt_hold_req = -1;
+                }
+                return;
+            }
+            /* On the air some other way -- the headset's button, a lost
+             * lift: a press unkeys, at once, as ever. */
+            if (s_last.tx || s_last.keyed) {
+                s_hold_down    = false;
+                s_ptt_hold_req = -1;
+                return;
+            }
+            if (s_last.rx_only) return;          /* a receiver: nothing to key */
+            s_slab_pt  = p;
+            s_hold_arm = true;
+            return;
+        }
 #endif
         /* One tap, one toggle. A light touch can flicker -- press, release,
          * press within a single tap -- and on a toggle each extra press
@@ -10884,6 +10959,7 @@ esp_err_t ui_screenshot(void)
 
 int32_t ui_take_step_request(void) { int32_t v = s_step_req; s_step_req = 0; return v; }
 bool    ui_take_ptt_tap(void)      { bool v = s_ptt_tap;     s_ptt_tap  = false; return v; }
+int8_t  ui_take_ptt_hold(void)     { int8_t v = s_ptt_hold_req; s_ptt_hold_req = 0; return v; }
 bool    ui_take_slab_hold(void)    { bool v = s_slab_hold;   s_slab_hold = false; return v; }
 bool    ui_take_lock_tap(void)     { bool v = s_lock_tap;    s_lock_tap = false; return v; }
 bool    ui_take_mute_tap(void)     { bool v = s_mute_tap;    s_mute_tap = false; return v; }

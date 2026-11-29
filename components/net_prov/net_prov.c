@@ -365,6 +365,7 @@ static uint8_t  s_tx_mic;           /* NET_TX_*: what AetherSDR or an Icom trans
 static uint8_t  s_sat_track;        /* NET_SAT_*: the IC-9700's uplink, on a turn */
 static bool     s_lock_ptt;         /* the face's lock leaves the PTT */
 static bool     s_has_batt;         /* this knob has run on its battery */
+static bool     s_ptt_hold;         /* the PTT slab held to transmit, not a toggle */
 #if VFO_RADIO_ADSB
 /* ADS-B Radar's radar: in PSRAM, as large as it is beside the rest. */
 EXT_RAM_BSS_ATTR static net_adsb_t s_adsb;
@@ -891,6 +892,7 @@ void net_prov_load_settings(void)
     if (kv_get_u8(h, "sattrk", &v) == ESP_OK && v <= NET_SAT_REVERSE) s_sat_track = v;
     if (kv_get_u8(h, "lockptt", &v) == ESP_OK && v <= 1) s_lock_ptt = v;
     if (kv_get_u8(h, "hasbatt", &v) == ESP_OK && v == 1) s_has_batt = true;
+    if (kv_get_u8(h, "ptthold", &v) == ESP_OK) s_ptt_hold = v != 0;
 #if VFO_RADIO_ADSB
     adsb_load(h);
 #endif
@@ -1691,6 +1693,16 @@ void net_prov_save_lock_ptt(bool keys)
     if (keys == s_lock_ptt) return;
     s_lock_ptt = keys;
     kv_set_u8(kv(), "lockptt", keys);
+    kv_commit_now(kv());
+}
+
+bool net_prov_ptt_hold(void) { return s_ptt_hold; }
+
+void net_prov_save_ptt_hold(bool hold)
+{
+    if (hold == s_ptt_hold) return;
+    s_ptt_hold = hold;
+    kv_set_u8(kv(), "ptthold", hold);
     kv_commit_now(kv());
 }
 
