@@ -162,6 +162,10 @@ bool wallclock_now(struct tm *local, struct tm *utc, uint16_t *ms)
 }
 uint32_t wallclock_age_s(void) { return clock_set ? 60 : UINT32_MAX; }
 bool net_prov_clock24(void) { return true; }
+/* The configuration page's "Hold the PTT to transmit": off, as it ships --
+ * every face's runs take the slab as a toggle -- and on for hold_runs(). */
+static bool ptt_hold;
+bool net_prov_ptt_hold(void) { return ptt_hold; }
 static uint8_t ck_face;
 static bool    ck_sec = true;
 uint8_t net_prov_clock_face(void) { return ck_face; }
@@ -1515,6 +1519,325 @@ static void call_check(const char *says, lv_obj_t *left)
     }
     if (x < call_least_l) call_least_l = x;
     if (x + w > call_most_r) call_most_r = x + w;
+}
+#endif
+
+
+#if VFO_RADIO_MULTIFLEX || VFO_RADIO_ICOM || VFO_RADIO_SVXCONNECT || VFO_RADIO_AETHERSDR
+/* ---- hold to transmit (net_prov_ptt_hold, GitHub #43) ----
+ * The slab held: a press that has stayed PTT_HOLD_KEY_MS (100 ms) in place
+ * keys, its lift unkeys PTT_REARM_MS (150 ms) later -- a finger back in place
+ * sooner, the glass's dropout, goes on. Here the radio is the ideal one:
+ * keyed by a +1 from ui_take_ptt_hold(), unkeyed by a -1, its state on the
+ * face at the next update -- so "the radio keyed" at the end of a run is what
+ * a client would be left with. Nothing that interrupts a hold may leave it
+ * keyed, or leave a key waiting to be taken. */
+#define HOLD_KEY_MS   100
+#define HOLD_REARM_MS 150
+typedef struct {
+    int     keys, unkeys;
+    int32_t key_at, unkey_at;         /* the first of each, ms into the run; -1 none */
+    bool    taps;                     /* a toggle's tap (ui_take_ptt_tap) meanwhile */
+} held_t;
+static uint32_t held_t0;
+static held_t   held;
+
+static void held_reset(void)
+{
+    memset(&held, 0, sizeof held);
+    held.key_at = held.unkey_at = -1;
+    held_t0 = now_ms;
+}
+
+/* Time on, 1 ms at a time, as the ui task would see it: every request taken
+ * at once, and the radio keyed or unkeyed by it. */
+static void hrun(uint32_t ms)
+{
+    for (uint32_t i = 0; i < ms; i++) {
+        run(1);
+        const int8_t h = ui_take_ptt_hold();
+        if (h > 0) {
+            if (!held.keys++) held.key_at = (int32_t)(now_ms - held_t0);
+            st.keyed = st.tx = true;
+        } else if (h < 0) {
+            if (!held.unkeys++) held.unkey_at = (int32_t)(now_ms - held_t0);
+            st.keyed = st.tx = false;
+        }
+        if (ui_take_ptt_tap()) held.taps = true;
+    }
+}
+
+/* The finger off, the face settled: nothing more asked for, the radio as left. */
+static void hold_after(void)
+{
+    up();
+    hrun(400);
+    if (ui_edit_active()) { tap_at(OUTSIDE_X, OUTSIDE_Y, 80); hrun(400); }
+}
+
+/* A slab press held `ms`, then lifted and settled. */
+static void hold_for(uint32_t ms) { down(SLAB_X, SLAB_Y); hrun(ms); hold_after(); }
+
+static void hold_runs(void)
+{
+    const ui_state_t keep = st;
+    base(); st.n_ant = 0; hrun(200); quiet(); (void)ui_take_ptt_hold();
+
+    /* ---- off, as it ships: the slab a toggle, nothing held ---- */
+    ptt_hold = false;
+    where = "hold off: a press held a while keys nothing as it stays, a tap's toggle as it lifts";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(400);
+    CHECK(held.keys == 0 && held.unkeys == 0 && !held.taps);
+    up(); hrun(KEY_LATEST);
+    CHECK(held.keys == 0 && held.unkeys == 0 && held.taps);
+    hold_after(); quiet();
+    where = "hold off: a tap toggles, and no hold request ever";
+    held_reset();
+    tap_at(SLAB_X, SLAB_Y, 60); hrun(KEY_LATEST);
+    CHECK(held.taps && held.keys == 0 && held.unkeys == 0);
+    hold_after(); quiet();
+    where = "hold off: a swipe up from the slab keys nothing";
+    held_reset();
+    swipe(SLAB_X, SLAB_Y, SLAB_X, 80); hrun(400);
+    CHECK(!held.taps && held.keys == 0 && held.unkeys == 0);
+    hold_after(); quiet();
+
+    /* ---- on ---- */
+    ptt_hold = true;
+    where = "hold on: a press keys once it has stayed 100 ms, never sooner";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(HOLD_KEY_MS - 5);
+    CHECK(held.keys == 0 && !st.keyed);
+    hrun(30);
+    CHECK(held.keys == 1 && st.keyed && held.key_at >= HOLD_KEY_MS && held.key_at < HOLD_KEY_MS + 30);
+    where = "...held a second: keyed once, nothing else asked";
+    hrun(1000);
+    CHECK(held.keys == 1 && held.unkeys == 0 && !held.taps && !ui_edit_active() && !buzz());
+    where = "...the lift: unkeyed PTT_REARM_MS later, not sooner, not later than a timer's tick";
+    up(); hrun(HOLD_REARM_MS - 10);
+    CHECK(held.unkeys == 0 && st.keyed);
+    hrun(40);
+    CHECK(held.unkeys == 1 && !st.keyed);
+    hold_after();
+    CHECK(held.keys == 1 && held.unkeys == 1 && !held.taps && !st.keyed && ui_take_ptt_hold() == 0);
+
+    where = "hold on: short presses -- a flick, a tap -- key nothing, ask nothing";
+    {
+        static const uint32_t SHORT[] = { 10, 40, 80, 95 };
+        for (size_t i = 0; i < sizeof SHORT / sizeof *SHORT; i++) {
+            held_reset();
+            hold_for(SHORT[i]);
+            CHECK(held.keys == 0 && held.unkeys == 0 && !held.taps && !st.keyed);
+        }
+    }
+
+    where = "hold on: a swipe up begun on the slab keys nothing";
+    held_reset();
+    swipe(SLAB_X, SLAB_Y, SLAB_X, 80); hrun(400);
+    CHECK(held.keys == 0 && held.unkeys == 0 && !held.taps && !st.keyed);
+    hold_after(); quiet();
+    where = "hold on: a swipe sideways along the slab keys nothing";
+    held_reset();
+    swipe(100, SLAB_Y, 280, SLAB_Y); hrun(400);
+    CHECK(held.keys == 0 && !held.taps && !st.keyed);
+    hold_after(); quiet();
+    where = "hold on: a drag out of place before the 100 ms keys nothing";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(40);
+    down(SLAB_X + 60, SLAB_Y); hrun(300);
+    CHECK(held.keys == 0 && !st.keyed);
+    hold_after();
+    CHECK(held.keys == 0 && held.unkeys == 0 && !held.taps);
+
+    where = "hold on: keyed, then a swipe: unkeyed at once, nothing opened";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(200);
+    CHECK(held.keys == 1 && st.keyed);
+    {
+        const uint32_t t = now_ms;
+        for (int i = 1; i <= 12; i++) { fy = (uint16_t)(SLAB_Y - 16 * i); hrun(8); }
+        CHECK(held.unkeys == 1 && !st.keyed && (int32_t)(now_ms - t) <= 100);
+    }
+    CHECK(!ui_edit_active());
+    hold_after();
+    CHECK(held.keys == 1 && held.unkeys == 1 && !held.taps && !st.keyed && !ui_edit_active());
+
+    where = "hold on: the glass loses the finger 60 ms mid-over: still keyed, one over";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(300);
+    up(); hrun(60);
+    down(SLAB_X + 5, SLAB_Y + 3); hrun(500);
+    CHECK(held.keys == 1 && held.unkeys == 0 && st.keyed && !held.taps);
+    where = "...and twice more, 120 ms and 30 ms: still the same over";
+    up(); hrun(120); down(SLAB_X, SLAB_Y); hrun(300);
+    up(); hrun(30);  down(SLAB_X, SLAB_Y); hrun(300);
+    CHECK(held.keys == 1 && held.unkeys == 0 && st.keyed);
+    where = "...then lifted for good: unkeyed, once";
+    up(); hrun(HOLD_REARM_MS + 40);
+    CHECK(held.unkeys == 1 && !st.keyed);
+    hold_after();
+    CHECK(held.keys == 1 && held.unkeys == 1 && !st.keyed && !held.taps);
+
+    where = "hold on: in the dropout, a press elsewhere on the slab: unkeyed at once, not keyed again";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(300);
+    up(); hrun(50);
+    {
+        const uint32_t t = now_ms;
+        down(SLAB_X + 80, SLAB_Y); hrun(20);
+        CHECK(held.unkeys == 1 && !st.keyed && (int32_t)(now_ms - t) <= 20);
+    }
+    hrun(500);
+    CHECK(held.keys == 1 && !st.keyed);
+    hold_after();
+    CHECK(held.keys == 1 && held.unkeys == 1 && !st.keyed && !held.taps);
+
+    where = "hold on: in the dropout, a press off the slab: unkeyed as the lift's";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(300);
+    up(); hrun(50);
+    down(OUTSIDE_X, OUTSIDE_Y); hrun(200);
+    CHECK(held.unkeys == 1 && !st.keyed && held.keys == 1);
+    hold_after();
+    CHECK(held.keys == 1 && held.unkeys == 1 && !st.keyed);
+
+    where = "hold on: the press lost to a widget come up under the finger: unkeyed at once";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(300);
+    CHECK(held.keys == 1 && st.keyed);
+    {
+        lv_obj_t *w = lv_obj_create(lv_layer_top());   /* clickable, as lv_obj is */
+        lv_obj_set_size(w, 120, 80);
+        lv_obj_set_pos(w, SLAB_X - 60, SLAB_Y - 40);
+        const uint32_t t = now_ms;
+        hrun(40);
+        CHECK(held.unkeys == 1 && !st.keyed && (int32_t)(now_ms - t) <= 40);
+        where = "...the finger staying, then lifting off the widget: never keyed again";
+        hrun(500);
+        up(); hrun(400);
+        CHECK(held.keys == 1 && held.unkeys == 1 && !st.keyed && !held.taps);
+        lv_obj_delete(w);
+    }
+    hold_after();
+    CHECK(held.keys == 1 && held.unkeys == 1 && !st.keyed && ui_take_ptt_hold() == 0);
+
+    where = "hold on: the touch reset under a held over (LV_EVENT_INDEV_RESET): unkeyed at once";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(300);
+    CHECK(held.keys == 1 && st.keyed);
+    lv_indev_reset(NULL, NULL);
+    hrun(20);
+    CHECK(held.unkeys == 1 && !st.keyed);
+    where = "...the finger still down, lifted later: nothing keyed";
+    hrun(400);
+    hold_after();
+    CHECK(held.keys == 1 && held.unkeys == 1 && !st.keyed && !held.taps);
+
+    where = "hold on: the link lost under a held over: unkeyed at the next update";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(300);
+    CHECK(held.keys == 1 && st.keyed);
+    st.link_ok = false; st.warn = "NO LINK";
+    {
+        const uint32_t t = now_ms;
+        hrun(60);
+        CHECK(held.unkeys == 1 && (int32_t)(now_ms - t) <= 60);
+    }
+    st.keyed = st.tx = false;             /* the client's own abort, as on a lost link */
+    where = "...the link back with the finger still down: no key until a new press";
+    hrun(200);
+    st.link_ok = true; st.warn = NULL;
+    hrun(600);
+    CHECK(held.keys == 1 && !st.keyed);
+    hold_after();
+    CHECK(held.keys == 1 && held.unkeys == 1 && !st.keyed && !held.taps);
+    where = "...and a new press then keys as ever";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(200);
+    CHECK(held.keys == 1 && st.keyed);
+    hold_after();
+    CHECK(held.unkeys == 1 && !st.keyed);
+
+    where = "hold on: the link gone before the 100 ms: no key";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(40);
+    st.link_ok = false; st.warn = "NO LINK";
+    hrun(300);
+    CHECK(held.keys == 0 && !st.keyed);
+    st.link_ok = true; st.warn = NULL;
+    hrun(300);
+    CHECK(held.keys == 0 && !st.keyed);
+    hold_after();
+    CHECK(held.keys == 0 && held.unkeys == 0 && !st.keyed);
+
+    where = "hold on: no link, a press keys nothing";
+    st.link_ok = false; st.warn = "NO LINK"; hrun(100);
+    held_reset();
+    hold_for(400);
+    CHECK(held.keys == 0 && !st.keyed && !held.taps);
+    st.link_ok = true; st.warn = NULL; hrun(200);
+
+    where = "hold on: on the air some other way (the headset's button): a press unkeys at once, keys nothing";
+    st.keyed = st.tx = true; hrun(100);
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(20);
+    CHECK(held.unkeys == 1 && !st.keyed);
+    hrun(400);
+    CHECK(held.keys == 0);
+    hold_after();
+    CHECK(held.keys == 0 && held.unkeys == 1 && !st.keyed);
+
+    where = "hold on: a question up: a press on the slab answers it, keys nothing";
+    ui_ask_turn("TEST", "a question");
+    hrun(1200);
+    held_reset();
+    hold_for(400);
+    CHECK(held.keys == 0 && !st.keyed);
+    hrun(11000);
+
+    where = "hold on: the setting turned off mid-over: the lift still unkeys";
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(300);
+    CHECK(held.keys == 1 && st.keyed);
+    ptt_hold = false;
+    up(); hrun(HOLD_REARM_MS + 40);
+    CHECK(held.unkeys == 1 && !st.keyed && !held.taps);
+    ptt_hold = true;
+    hold_after();
+
+    where = "hold on: a hold opens no antennas, where the radio has them";
+    st.n_ant = 2; st.ant = 0; st.have_ant = true; hrun(100);
+    held_reset();
+    down(SLAB_X, SLAB_Y); hrun(900);
+    CHECK(held.keys == 1 && !buzz() && !ui_edit_active());
+    hold_after();
+    CHECK(held.unkeys == 1 && !st.keyed && !ui_edit_active());
+    st.n_ant = 0; st.have_ant = false; hrun(100);
+
+#if LOCK_KEYS
+    where = "hold on, locked: a held press keys nothing (the lock keeps the PTT)";
+    ui_set_netinfo(CARD);
+    card_up(); hrun(700);
+    tap_at(LOCK_X, LOCK_Y, 60); hrun(60);
+    CHECK(ui_locked());
+    run(10500); quiet();
+    held_reset();
+    hold_for(500);
+    CHECK(held.keys == 0 && !st.keyed);
+    card_up(); hrun(700);
+    tap_at(LOCK_X, LOCK_Y, 60); hrun(60);
+    CHECK(!ui_locked());
+    tap_at(W / 2, 174, 80); hrun(400); quiet();
+#endif
+
+    where = "hold on: every run ends with nothing waiting and the radio unkeyed";
+    hrun(500);
+    CHECK(ui_take_ptt_hold() == 0 && !st.keyed);
+
+    ptt_hold = false;
+    st = keep;
+    run(200); quiet();
 }
 #endif
 
@@ -5669,6 +5992,9 @@ int main(int argc, char **argv)
     if (ui_init() != ESP_OK) { printf("ui_init failed\n"); return 2; }
     run(100);
     runs(dir);
+#if VFO_RADIO_MULTIFLEX || VFO_RADIO_ICOM || VFO_RADIO_SVXCONNECT || VFO_RADIO_AETHERSDR
+    hold_runs();
+#endif
     /* No link's warning and the firmware picker, on the faces whose runs do
      * not sweep it themselves. */
 #if VFO_RADIO_TAILCHASER

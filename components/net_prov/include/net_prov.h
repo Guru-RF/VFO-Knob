@@ -336,6 +336,11 @@ void     net_prov_save_lock_ptt(bool keys);
  * else tells a knob with a cell from one without (knob_batt.h). */
 bool     net_prov_has_battery(void);
 void     net_prov_save_has_battery(void);
+/* The PTT slab: false (until set), a toggle -- a tap keys, the next unkeys;
+ * true, held -- the radio transmits while the finger stays on the slab, and
+ * stops as it lifts. Read at each press (ui.c). */
+bool     net_prov_ptt_hold(void);
+void     net_prov_save_ptt_hold(bool hold);
 
 /* Boot-loop guard. net_prov_boot_count() is incremented on every boot and
  * cleared once the device has been up long enough to be considered healthy;

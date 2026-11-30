@@ -350,7 +350,7 @@ static esp_err_t config_get(httpd_req_t *r)
              "\"ckface\":%u,\"cksec\":%s,"
              "\"radio\":\"%s\",\"fwbase\":\"%s\",\"fwroot\":\"%s\","
              "\"ruser\":\"%s\",\"rpass\":%s,\"link\":\"%s\","
-             "\"client\":\"%s\",\"client_usb\":%s}",
+             "\"client\":\"%s\",\"client_usb\":%s,\"ptthold\":%s}",
              host, (unsigned)c->radio_port, ssid,
              (unsigned)net_prov_volume(), (unsigned)net_prov_mic_gain(),
              (unsigned)net_prov_mic_gain_headset(),
@@ -366,7 +366,8 @@ static esp_err_t config_get(httpd_req_t *r)
              tz, net_prov_clock24() ? "true" : "false",
              (unsigned)net_prov_clock_face(), net_prov_clock_seconds() ? "true" : "false", ota_radio(), base,
              root, ruser, c->radio_pass[0] ? "true" : "false",
-             radio_link_name(), client, client_usb ? "true" : "false");
+             radio_link_name(), client, client_usb ? "true" : "false",
+             net_prov_ptt_hold() ? "true" : "false");
     if (n < 0 || n >= (int)sizeof buf) return httpd_resp_send_500(r);
     return send_json(r, buf);
 }
@@ -584,6 +585,8 @@ static esp_err_t config_post(httpd_req_t *r)
     if (field_num(body, "txmic", &v)) net_prov_save_tx_mic((uint8_t)clampl(v, NET_TX_KNOB, NET_TX_RADIO));
     if (field_num(body, "sattrk", &v)) net_prov_save_sat_track((uint8_t)clampl(v, NET_SAT_OFF, NET_SAT_REVERSE));
     if (field_num(body, "lockptt", &v) && (v == 0 || v == 1)) net_prov_save_lock_ptt(v);
+    /* The PTT slab: 1 held to transmit, 0 a toggle. From the next press. */
+    if (field_num(body, "ptthold", &v) && (v == 0 || v == 1)) net_prov_save_ptt_hold(v);
 
     ESP_LOGI(TAG, "config saved: host=%s:%u ssid=\"%s\" vol=%u mic=%u",
              cfg.radio_host, (unsigned)cfg.radio_port, cfg.ssid,

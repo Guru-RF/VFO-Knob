@@ -313,6 +313,18 @@ on the air a touch unkeys at once. The face turns red: SWR across the left
 half, forward power in watts across the right, the microphone on the thin
 inner ring.
 
+To transmit only while a finger stays on it, tick **Hold the PTT to transmit**
+under **Audio** on the configuration page; unticked, as the knob comes, PTT is
+the toggle above. Ticked, a press that has stayed a tenth of a second in place
+keys — a tap, or a swipe that starts on the slab, keys nothing — and the radio
+unkeys 0.15 s after the finger lifts: the glass now and then loses a held
+finger for a moment, and a finger back in place sooner is the same over. A
+swipe, the link going, or the face taking the press from the finger — a
+question coming up under it — unkeys at once. On the air some other way (a
+headset's button), a press unkeys at once, as ever. The lock, a muted headset
+microphone and a refused key hold as for a tap. A held press then keys, and
+opens no antennas: swipe down for them.
+
 The knob's audio reaches the radio over the network: for each over the knob
 switches the radio's modulation input to it — WLAN on the IC-705, LAN on the
 IC-7610 and the IC-9700. Once the radio is back on receive, the knob puts the

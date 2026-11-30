@@ -1689,6 +1689,33 @@ static void ui_task(void *arg)
 #endif
             }
         }
+#if !VFO_RADIO_PHONE && !VFO_RADIO_SETUP && !VFO_RX_ONLY
+        /* The slab held to transmit (the configuration page's choice): a
+         * press held keys, as a tap would -- refused the same ways -- and the
+         * lift unkeys, which is never refused. */
+        {
+            const int8_t hold = ui_take_ptt_hold();
+            if (hold < 0) {
+                ESP_LOGI(TAG, "PTT released");
+                radio_ptt_unkey();
+            } else if (hold > 0 && !s_rx_only && !radio_on_air()) {
+                if (ptt_locked()) {
+                    ui_lock_nudge();
+                } else if (bt_link_headset_muted()) {
+                    ESP_LOGW(TAG, "PTT refused: the headset's microphone is muted");
+                    s_hs_refused_ms = esp_timer_get_time() / 1000;
+                    haptic(12);             /* triple click: refused */
+                } else {
+#if VFO_PTT_DRY_RUN
+                    ESP_LOGW(TAG, "PTT held -- dry run, not sent to the radio");
+#else
+                    ESP_LOGI(TAG, "PTT held");
+                    radio_ptt_key();
+#endif
+                }
+            }
+        }
+#endif
 #if VFO_RADIO_PHONE
         /* A telephone: a headset's button answers a call ringing in and
          * hangs up any other, and its mute mutes the call -- the client reads
