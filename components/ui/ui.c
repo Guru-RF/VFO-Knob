@@ -1568,7 +1568,13 @@ static uint32_t s_released_at;       /* lv_tick of the last release */
  * sooner, in place, and the over goes on. Explicit key and unkey, never a
  * toggle: a lift can only ever stop a transmission. */
 #define PTT_HOLD_KEY_MS 100
-static int8_t   s_ptt_hold_req;      /* +1 key, -1 unkey: ui_take_ptt_hold() */
+/* +1 key, -1 unkey: ui_take_ptt_hold(), on the ui task -- another task than
+ * this one, so the hand-over is atomic: an unkey is never lost between its
+ * read and its clearing. One slot, the latest wins: a key overwritten by an
+ * unkey is no transmission, and an unkey overwritten by a key (the task
+ * stalled past a lift and a new 100 ms hold) still leaves the radio as the
+ * finger is -- on it. */
+static _Atomic int8_t s_ptt_hold_req;
 static bool     s_hold_arm;          /* a slab press, keying once it has stayed */
 static bool     s_hold_down;         /* ...keyed, the finger still on the slab */
 static uint32_t s_hold_up;           /* tick_mark of its lift, unkeying soon; 0 none */
@@ -7521,8 +7527,8 @@ static void pressing_cb(lv_event_t *e)
         if (indev) lv_indev_get_point(indev, &q);
         if (!s_gestured && in_place(q, s_press_pt) && s_edit == ED_NONE && !s_asking &&
             s_last.link_ok) {
-            s_hold_down    = true;
-            s_ptt_hold_req = 1;
+            s_hold_down = true;
+            atomic_store(&s_ptt_hold_req, 1);
         } else {
             note("PTT hold: not keyed, the press moved or the face changed");
         }
@@ -7683,6 +7689,22 @@ static void release_cb(lv_event_t *e)
     tap(s_press_pt, lv_tick_elaps(s_pressed_at));
 }
 
+/* Hold to transmit, ended now: the press lost to the face (another widget
+ * took it, the face's screen gave way), the link gone, a swipe. Whatever the
+ * hold was doing, it is over; if it had keyed -- or might have, its key not
+ * yet taken -- the radio is told to unkey, at once and not refused. A press
+ * not yet keyed keys nothing. Back on the slab, a finger is a new press. */
+static void hold_end_now(const char *why)
+{
+    const bool keyed = s_hold_down || s_hold_up;
+    s_hold_arm  = false;
+    s_hold_down = false;
+    s_hold_up   = 0;
+    if (!keyed) return;
+    atomic_store(&s_ptt_hold_req, -1);
+    note("PTT hold: unkeyed, %s", why);
+}
+
 /* A slab release that waited (release_cb), settled: a tap after all. With
  * our PTT keyed meanwhile -- a tap just before this one, the headset's
  * button -- it toggles as any tap does, as it did when taps keyed at the
@@ -7707,8 +7729,8 @@ static void slab_cb(lv_timer_t *t)
     if (s_slab_wait && lv_tick_elaps(s_slab_wait) >= PTT_REARM_MS) slab_wait_settle();
     /* Hold to transmit: the finger has stayed off -- the over ends. */
     if (s_hold_up && lv_tick_elaps(s_hold_up) >= PTT_REARM_MS) {
-        s_hold_up      = 0;
-        s_ptt_hold_req = -1;
+        s_hold_up = 0;
+        atomic_store(&s_ptt_hold_req, -1);
     }
 }
 
@@ -7724,6 +7746,12 @@ static void gesture_cb(lv_event_t *e)
     lv_indev_t *indev = lv_indev_active();
     if (!indev) return;
     s_gestured = true;
+    /* A swipe under a held over ends it, and opens nothing: a hold is held
+     * still, and a finger on its way somewhere is not holding the PTT. */
+    if (s_hold_down) {
+        hold_end_now("a swipe from the slab");
+        return;
+    }
     const lv_dir_t dir = lv_indev_get_gesture_dir(indev);
 #if HAS_LOCK
     if (s_knob_locked) { klock_nudge(); return; }
@@ -7804,6 +7832,15 @@ static void gesture_cb(lv_event_t *e)
         return;
     }
     if (s_last.has_memories) edit_open(ED_VM, &s_last);
+}
+
+/* The press taken from the face -- LV_EVENT_PRESS_LOST: a widget come up
+ * under the finger, the screen changed; LV_EVENT_INDEV_RESET -- with no
+ * release to follow here. A held over must not outlive it. */
+static void lost_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_hold_arm || s_hold_down || s_hold_up) hold_end_now("the press lost to the face");
 }
 
 static void touch_cb(lv_event_t *e)
@@ -7998,15 +8035,15 @@ static void touch_cb(lv_event_t *e)
                     note("PTT hold: the finger back after %u ms, still on the air",
                          (unsigned)lv_tick_elaps(s_released_at));
                 } else {
-                    s_ptt_hold_req = -1;
+                    atomic_store(&s_ptt_hold_req, -1);
                 }
                 return;
             }
             /* On the air some other way -- the headset's button, a lost
              * lift: a press unkeys, at once, as ever. */
             if (s_last.tx || s_last.keyed) {
-                s_hold_down    = false;
-                s_ptt_hold_req = -1;
+                s_hold_down = false;
+                atomic_store(&s_ptt_hold_req, -1);
                 return;
             }
             if (s_last.rx_only) return;          /* a receiver: nothing to key */
@@ -9007,6 +9044,8 @@ static void build(void)
     lv_obj_add_event_cb(s_scr, pressing_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(s_scr, release_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(s_scr, gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(s_scr, lost_cb, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_add_event_cb(s_scr, lost_cb, LV_EVENT_INDEV_RESET, NULL);
     lv_obj_add_flag(s_scr, LV_OBJ_FLAG_CLICKABLE);
 }
 
@@ -9946,6 +9985,10 @@ void ui_update(const ui_state_t *st)
     if (!st || !s_scr) return;
     if (!lvgl_port_lock(20)) return;      /* never block the caller */
     s_last = *st;                         /* editors open on the live value */
+    /* Held to transmit, and the link gone (or the radio a receiver now): the
+     * over ends here. Back, the link keys nothing until a new press. */
+    if ((!st->link_ok || st->rx_only) && (s_hold_arm || s_hold_down || s_hold_up))
+        hold_end_now(st->link_ok ? "the radio a receiver" : "the link gone");
     if (s_edit_auto && lv_tick_elaps(s_edit_turned) >= VOL_PANEL_MS) edit_close();
 
     /* No countdown: after ten seconds, a turn of the knob, or the radio
@@ -10959,7 +11002,7 @@ esp_err_t ui_screenshot(void)
 
 int32_t ui_take_step_request(void) { int32_t v = s_step_req; s_step_req = 0; return v; }
 bool    ui_take_ptt_tap(void)      { bool v = s_ptt_tap;     s_ptt_tap  = false; return v; }
-int8_t  ui_take_ptt_hold(void)     { int8_t v = s_ptt_hold_req; s_ptt_hold_req = 0; return v; }
+int8_t  ui_take_ptt_hold(void)     { return atomic_exchange(&s_ptt_hold_req, 0); }
 bool    ui_take_slab_hold(void)    { bool v = s_slab_hold;   s_slab_hold = false; return v; }
 bool    ui_take_lock_tap(void)     { bool v = s_lock_tap;    s_lock_tap = false; return v; }
 bool    ui_take_mute_tap(void)     { bool v = s_mute_tap;    s_mute_tap = false; return v; }

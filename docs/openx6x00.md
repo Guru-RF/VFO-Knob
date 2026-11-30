@@ -107,6 +107,17 @@ The knob then restarts into that radio.
 lifts from a tap, so a swipe that starts on it never keys. On the air, a
 touch unkeys at once.
 
+To transmit only while a finger stays on it, tick **Hold the PTT to transmit**
+under **Audio** on the configuration page; unticked, as the knob comes, PTT is
+the toggle above. Ticked, a press that has stayed a tenth of a second in place
+keys — a tap, or a swipe that starts on the slab, keys nothing — and the radio
+unkeys 0.15 s after the finger lifts: the glass now and then loses a held
+finger for a moment, and a finger back in place sooner is the same over. A
+swipe, the link going, or the face taking the press from the finger — a
+question coming up under it — unkeys at once. On the air some other way (a
+headset's button), a press unkeys at once, as ever. The lock, a muted headset
+microphone and a refused key hold as for a tap.
+
 The knob's microphone is the radio's microphone while you are keyed. Its
 audio goes to the radio over TCI. The face turns to transmit:
 

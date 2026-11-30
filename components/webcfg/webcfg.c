@@ -586,7 +586,7 @@ static esp_err_t config_post(httpd_req_t *r)
     if (field_num(body, "sattrk", &v)) net_prov_save_sat_track((uint8_t)clampl(v, NET_SAT_OFF, NET_SAT_REVERSE));
     if (field_num(body, "lockptt", &v) && (v == 0 || v == 1)) net_prov_save_lock_ptt(v);
     /* The PTT slab: 1 held to transmit, 0 a toggle. From the next press. */
-    if (field_num(body, "ptthold", &v)) net_prov_save_ptt_hold(v != 0);
+    if (field_num(body, "ptthold", &v) && (v == 0 || v == 1)) net_prov_save_ptt_hold(v);
 
     ESP_LOGI(TAG, "config saved: host=%s:%u ssid=\"%s\" vol=%u mic=%u",
              cfg.radio_host, (unsigned)cfg.radio_port, cfg.ssid,

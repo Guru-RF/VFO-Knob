@@ -995,8 +995,10 @@ body.pwforce .wrap>:not(.pwkeep){display:none!important}
   </div>
   <label class="chk" id="pttholdrow"><input type="checkbox" id="ptthold"> Hold the PTT to transmit</label>
   <p class="note" id="pttholdnote">Unticked, the PTT slab is a toggle: a tap keys the radio,
-     the next tap unkeys it. Ticked, the radio transmits while your finger stays on the slab,
-     and stops as it lifts. From the next press.</p>
+     the next tap unkeys it. Ticked, the radio transmits while your finger stays on the slab:
+     a press that has stayed a tenth of a second keys, and the radio stops 0.15 s after the
+     finger lifts. A tap or a swipe keys nothing, and a held press opens no antennas (swipe
+     down for them). From the next press.</p>
   <p class="note" id="jacknote">The jack's level is for wired earphones or a headset too quiet
      with the volume at 100: the jack is a line output. Above 0 dB a loud
      passage is turned down rather than clipped, and the jack plays 10 ms later

@@ -458,6 +458,34 @@ def screen_and_jack(k, b):
     k.api("/api/config", {"jack": "0", "bright": "80", "turn": "0"})
 
 
+def ptt_hold(k, b):
+    """Hold the PTT to transmit (GitHub #43): off until set, read and written
+    by /api/config as "ptthold", kept by a save that does not name it; on a
+    receiver's page no row for it, and its Save sends none -- the knob's
+    setting stays as it was."""
+    st, c = k.api("/api/config")
+    check(st == 200 and c.get("ptthold") is False, f"off until set: {c.get('ptthold')!r}")
+    check(b.js("$('pttholdrow').hidden&&$('pttholdnote').hidden"), "a receiver's page: no hold-to-transmit row")
+    st, _ = k.api("/api/config", {"ptthold": "1"})
+    st, c = k.api("/api/config")
+    check(c.get("ptthold") is True, f"ptthold=1 sets it: {c.get('ptthold')!r}")
+    k.api("/api/config", {"bright": "80"})
+    st, c = k.api("/api/config")
+    check(c.get("ptthold") is True, f"a save without it keeps it: {c.get('ptthold')!r}")
+    check(b.go("/config", "typeof RIGS!=='undefined'&&RIGS&&RIGS.length===1"), "the page read again")
+    check(b.js("$('ptthold').checked===true&&$('pttholdrow').hidden"), "the box follows the knob, hidden still")
+    msg = save(b)
+    st, c = k.api("/api/config")
+    check(msg and msg.startswith("Saved") and c.get("ptthold") is True,
+          f"the receiver page's Save sends no ptthold: {msg!r}, {c.get('ptthold')!r}")
+    k.api("/api/config", {"ptthold": "2"})
+    st, c = k.api("/api/config")
+    check(c.get("ptthold") is True, f"2 neither on nor off, so it stays: {c.get('ptthold')!r}")
+    k.api("/api/config", {"ptthold": "0"})
+    st, c = k.api("/api/config")
+    check(c.get("ptthold") is False, f"ptthold=0 clears it: {c.get('ptthold')!r}")
+
+
 def case_config():
     m1 = Mock("--name", "MOCK One")
     m2 = Mock("--prefix", "/OWRX/", "--fork", "upstream", "--name", "MOCK Two | Somewhere far")
@@ -472,6 +500,7 @@ def case_config():
         check(b.text("#rtitle") == "OpenWebRX receivers", f"its title: {b.text('#rtitle')!r}")
         access(k, b)
         screen_and_jack(k, b)
+        ptt_hold(k, b)
         check(b.js("!$('owrxnote').hidden&&$('rlistnote').hidden&&$('ubernote').hidden"),
               "the receivers' note, not the radios' one")
         check(b.js("!document.querySelector('#rlist input[data-k=port]')&&!document.querySelector('#rlist input[data-k=pass]')"),
