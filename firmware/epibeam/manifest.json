@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-epibeam",
-  "version": "1.32.0",
-  "file": "vfo-knob-epibeam-1.32.0.bin",
-  "sha256": "5718d236ed9f9b647e8d436c707d168ecbbeee8dade0cabdb38daa9895e54856",
+  "version": "1.34.0",
+  "file": "vfo-knob-epibeam-1.34.0.bin",
+  "sha256": "ea2d74744de43194bd58a300633d85bf978bd7f8cd620b7c2d8f5729ce66b33d",
   "size": 2232320
 }
