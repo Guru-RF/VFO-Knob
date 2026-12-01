@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-aethersdr",
-  "version": "1.32.0",
-  "file": "vfo-knob-aethersdr-1.32.0.bin",
-  "sha256": "734e1545231ff3a26a8fffa9a2a29a2b22b90bdf166347a21a899bb21daf98a2",
-  "size": 2297856
+  "version": "1.34.0",
+  "file": "vfo-knob-aethersdr-1.34.0.bin",
+  "sha256": "13f230ea45bd8edf76af857793c42c3f1ca740de022a063d792b9dba41a7049b",
+  "size": 2363392
 }
