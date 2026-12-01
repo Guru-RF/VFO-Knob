@@ -893,6 +893,18 @@ def icom_pictures():
     out["33-waking"] = knob("icom-33", "WAKING RADIO: the radio coming up",
                             nolink + warning("WAKING RADIO", "Icom"), "",
                             "18 01 sent  \u00b7  up to 30 s for the radio to answer")
+    # A channel's step in FM from 27 MHz (GitHub #34): chosen with a tap on
+    # the step's name (ui.c ED_CHSTEP), then 12.5 kHz on 2 m under the 10 kHz
+    # digit (vfo_tune.c tune_chan_*).
+    md.use_palette("icom")
+    fm2 = dict(dbm=-79, band="2m", mode="FM", filt="FIL1", agc="MID", gain_cap="P.AMP", gain="OFF")
+    out["34-channel-pick"] = knob("icom-34p", "FM on 2 m: a tap on the step, its channel steps",
+                                  face("icom", digits="145500" "00", active=5, step="1 kHz", **fm2)
+                                  + editor("FM/AM STEP", "12.5 kHz"), turn(),
+                                  "tap the step  \u00b7  OFF, 5, 6.25, 12.5, 25, 50 kHz  \u00b7  tap the panel")
+    out["34-channel-step"] = knob("icom-34", "FM on 2 m: a channel's step, 12.5 kHz",
+                                  face("icom", digits="145537" "50", active=4, step="12.5 kHz", **fm2),
+                                  turn(), "12.5 kHz a detent  \u00b7  145.525, 145.537.50, 145.550")
     # The icombt firmware: an IC-705 over Bluetooth, found in its Pairing
     # Reception (main/app_main.c's FIND RADIO); its VOLUME is the radio's AF
     # gain (app_main's levels, icom_client's radio_set_af_gain).

@@ -486,6 +486,40 @@ def ptt_hold(k, b):
     check(c.get("ptthold") is False, f"ptthold=0 clears it: {c.get('ptthold')!r}")
 
 
+# The page's load() fed /api/config as another firmware's knob would answer:
+# its radio, and the channel step where that firmware has one. Returns whether
+# the channel step's row is hidden, and the value the page took.
+CHSTEP_AS = """(async()=>{const of=window.fetch;
+  window.fetch=async(u,o)=>{const r=await of(u,o);
+    if(String(u).startsWith('/api/config')&&!(o&&o.method&&o.method!=='GET')){
+      const j=await r.json(); j.radio=%s; if(%s!==null) j.chstep=%s;
+      return new Response(JSON.stringify(j),{status:200,headers:{'Content-Type':'application/json'}})}
+    return r};
+  try{await load()}catch(e){} window.fetch=of;
+  return [$('chsteprow').hidden,$('chstepnote').hidden,$('chstep').value].join(',')})()"""
+
+
+def chan_step(k, b):
+    """FM and AM's channel step (GitHub #34): the Icom firmware's over WiFi
+    or the LAN alone (net_prov.h NET_PROV_CHAN_STEP). This knob's webcfg is
+    built as every other firmware's -- icombt's too -- so the API has no
+    "chstep" to read, ignores one written, and /api/radio has none; and the
+    page shows its row for "icom" alone, not for "icombt"."""
+    st, c = k.api("/api/config")
+    check(st == 200 and "chstep" not in c, f"no chstep in /api/config off the network Icom: {c.get('chstep')!r}")
+    k.api("/api/config", {"chstep": "12500"})
+    st, c = k.api("/api/config")
+    check("chstep" not in c, f"chstep=12500 ignored off the network Icom: {c.get('chstep')!r}")
+    check("chstep" not in k.radio(), "no chstep in /api/radio off the network Icom")
+    check(b.js("$('chsteprow').hidden&&$('chstepnote').hidden"), "a receiver's page: no channel step row")
+    for radio, chstep, want in (("icom", 12500, "false,false,12500"), ("icombt", None, "true,true,0"),
+                                ("icombt", 12500, "true,true,12500"), ("multiflex", None, "true,true,0")):
+        got = b.js(CHSTEP_AS % (json.dumps(radio), json.dumps(chstep), json.dumps(chstep)))
+        check(got == want, f"{radio} with chstep {chstep}: hidden,note,value {got!r}, want {want!r}")
+    check(b.go("/config", "typeof RIGS!=='undefined'&&RIGS&&RIGS.length===1"), "the page read again, as itself")
+    check(b.js("$('chsteprow').hidden"), "...its row hidden again")
+
+
 def case_config():
     m1 = Mock("--name", "MOCK One")
     m2 = Mock("--prefix", "/OWRX/", "--fork", "upstream", "--name", "MOCK Two | Somewhere far")
@@ -501,6 +535,7 @@ def case_config():
         access(k, b)
         screen_and_jack(k, b)
         ptt_hold(k, b)
+        chan_step(k, b)
         check(b.js("!$('owrxnote').hidden&&$('rlistnote').hidden&&$('ubernote').hidden"),
               "the receivers' note, not the radios' one")
         check(b.js("!document.querySelector('#rlist input[data-k=port]')&&!document.querySelector('#rlist input[data-k=pass]')"),
@@ -636,6 +671,11 @@ def case_radio():
         check(b.js("$('agcbox').hidden&&$('gainbox').hidden&&$('ritsec').hidden&&$('microw').hidden"),
               "no AGC, gain, RIT or microphone")
         check(b.js("!$('apiband').hidden&&!$('apirecv').hidden&&$('apiradios').hidden"), "the API: band= and receiver=")
+        # GitHub #34: no channel step off the network Icom -- none in the
+        # status, and the remote's steps the decades alone.
+        check("chstep" not in k.radio(), "no chstep in /api/radio")
+        check(b.js("$('steps').children.length===STEPS.length&&![...$('steps').children].some(e=>/\\./.test(e.textContent))"),
+              "the steps the decades alone: no channel step button")
 
         names = b.js("[...$('bands').children].map(e=>e.textContent)")
         check(names == ["40m", "20m", "80m", "49m Broadcast", "2m FM Brügge", "FM broadcast", "Airband"],

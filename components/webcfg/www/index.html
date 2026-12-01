@@ -1021,6 +1021,20 @@ body.pwforce .wrap>:not(.pwkeep){display:none!important}
   <p class="note" id="volnote" hidden>The volume takes effect immediately. A receiver's
      firmware has no microphone to set<span class="tconly">, nor has TailChaser's: the
      knob listens to the repeaters and keys none</span>.</p>
+  <div class="grid" id="chsteprow">
+    <div><label for="chstep">FM and AM from 27 MHz: the step</label>
+         <select id="chstep"><option value="0">Off: the digit's decade, as in SSB</option>
+           <option value="5000">5 kHz</option><option value="6250">6.25 kHz</option>
+           <option value="12500">12.5 kHz</option><option value="25000">25 kHz</option>
+           <option value="50000">50 kHz</option></select></div>
+  </div>
+  <p class="note" id="chstepnote">A channel's step, in FM and AM (not DV or WFM) from 27 MHz up: CB,
+     10 m, 6 m, 4 m, 2 m, 70 cm and the bands above &mdash; 12.5 kHz in Europe on 2 m and 70 cm.
+     There the knob takes this step and lands on its channels: 145.525, 145.5375, 145.550.
+     The knob chooses it too: in FM or AM, a tap on the step's name. A tap on a digit tunes by
+     its decade, as before; the digit the step sits under &mdash; 10 kHz for 12.5 kHz, 1 kHz for
+     6.25 &mdash; gives the channel step back. In another mode, or under 27 MHz, the step is the
+     one from before. Off until set.</p>
   <label class="chk" id="lockpttrow"><input type="checkbox" id="lockptt"> The lock leaves the PTT</label>
   <p class="note" id="lockpttnote">Locked from the face (hold the S-meter, tap <b>LOCK</b>), a turn
      tunes nothing and a tap opens nothing. Ticked, the slab, a headset's button and its boom arm
@@ -1340,7 +1354,7 @@ async function load(){
   $('ss').value=String(c.ss??1); $('ssa').value=c.ssa??1; $('ssd').value=c.ssd??1; $('ssb').value=c.ssb??1;
   $('h24').value=c.h24===false?'0':'1'; tzLoad(c.tz||'Europe/Brussels');
   $('ckface').value=String(c.ckface ?? 0); $('cksec').value=c.cksec===false?'0':'1';
-  $('jack').value=String(c.jack??0); $('txmic').value=String(c.txmic??0); $('sattrk').value=String(c.sattrk??0); $('ptthold').checked=!!c.ptthold; $('bright').value=c.bright??80; $('turn').value=String(c.turn??0); $('lockptt').checked=!!c.lockptt;
+  $('jack').value=String(c.jack??0); $('txmic').value=String(c.txmic??0); $('sattrk').value=String(c.sattrk??0); $('ptthold').checked=!!c.ptthold; $('chstep').value=String(c.chstep??0); $('bright').value=c.bright??80; $('turn').value=String(c.turn??0); $('lockptt').checked=!!c.lockptt;
   FWROOT=c.fwroot||''; RADIO=c.radio||'aethersdr'; radios();
   /* The address this browser reaches the knob from. Over the cable that is the
      USB link's own 10.55.42.2 -- found automatically there, and unreachable
@@ -1444,6 +1458,11 @@ async function load(){
   $('lockpttrow').hidden = $('lockpttnote').hidden = RXONLY || SCREEN || PHONE || c.radio === 'setup';
   /* Hold or toggle: the PTT slab's, where there is one to key. */
   $('pttholdrow').hidden = $('pttholdnote').hidden = RXONLY || SCREEN || PHONE || c.radio === 'setup';
+  /* The channel step in FM and AM (GitHub #34): the Icom firmware's over
+     WiFi or the LAN alone -- not icombt's, over Bluetooth (net_prov.h
+     NET_PROV_CHAN_STEP). */
+  CHSTEP = icom;
+  $('chsteprow').hidden = $('chstepnote').hidden = !CHSTEP;
   HOSTLBL = flex || k4 ? "The radio's IP address" : uber ? 'Address (https://\u2026, or http://\u2026)'
           : WEBRX ? 'Address (http://\u2026, or https://\u2026)' : 'Host (IP, or a name ending .local)';
   $('rsingle').hidden = LIST || OB; $('obsec').hidden = !OB;
@@ -1783,7 +1802,7 @@ function foundAdd(i){
 }
 
 /* ---- the radios: one in use, a swipe up on the knob for another ---- */
-let RIGS=null, RIG_USE=0, rigsDirty=false, LIST=false, LAN=false, UBER=false, K4=false, KIWI=false, RXONLY=false, HOSTLBL='Host';
+let RIGS=null, RIG_USE=0, rigsDirty=false, LIST=false, LAN=false, UBER=false, K4=false, KIWI=false, RXONLY=false, CHSTEP=false, HOSTLBL='Host';
 /* The openwebrx and websdr firmwares' receivers: In use chosen here, and
    each one's state as the knob knows it, read again every few seconds. */
 let OWRX=false, WSDR=false, WEBRX=false, rigUseDirty=false, rigsTimer=0, RIG_USE0=0;
@@ -2959,7 +2978,7 @@ $('save').onclick=async()=>{
   const b=new URLSearchParams();
   /* With a list of radios the one in use is saved with the list, below; the
      kiwi firmware's receivers are the web SDRs' list. */
-  for(const k of [...(LIST||KIWI?[]:['host','port']),...(VOLEDIT?['vol']:[]),'mic','mich','jack','user','otah','ss','ssa','ssd','ssb','tz','h24','ckface','cksec','bright','turn',...(EPI?['beamn']:[]),...(RADIO==='aethersdr'||RADIO==='icom'?['txmic']:[]),...(RADIO==='icom'?['sattrk']:[])])
+  for(const k of [...(LIST||KIWI?[]:['host','port']),...(VOLEDIT?['vol']:[]),'mic','mich','jack','user','otah','ss','ssa','ssd','ssb','tz','h24','ckface','cksec','bright','turn',...(EPI?['beamn']:[]),...(RADIO==='aethersdr'||RADIO==='icom'?['txmic']:[]),...(RADIO==='icom'?['sattrk']:[]),...(CHSTEP?['chstep']:[])])
     b.append(k,$(k).value);
   if(!$('pttholdrow').hidden) b.append('ptthold',$('ptthold').checked?'1':'0');
   if(!$('rlogin').hidden){

@@ -324,6 +324,17 @@ enum { NET_SAT_OFF, NET_SAT_NORMAL, NET_SAT_REVERSE };
 uint8_t  net_prov_sat_track(void);
 void     net_prov_save_sat_track(uint8_t track);
 
+/* The channel step in FM and AM from 27 MHz up (GitHub #34): the Icom
+ * firmware's over WiFi or the LAN alone -- not icombt, the IC-705 over
+ * Bluetooth (VFO_BT_RADIO), as STANDBY is not (ui.c HAS_STANDBY). 0, off,
+ * until chosen -- on the face or the configuration page -- else one of
+ * vfo_tune.h's TUNE_CHAN_STEPS, in Hz: 12500 for 2 m and 70 cm in Europe.
+ * Read as the mode or the frequency changes (app_main.c). Always 0 on the
+ * other firmwares, icombt's included, and saving there does nothing. */
+#define NET_PROV_CHAN_STEP (VFO_RADIO_ICOM && !VFO_BT_RADIO)
+int32_t  net_prov_chan_step(void);
+void     net_prov_save_chan_step(int32_t hz);
+
 /* The face's lock and the PTT (GitHub #9): locked, nothing keys -- the slab,
  * a headset's button, its boom arm -- until this says the lock leaves them,
  * and then they key as unlocked while the rest stays locked. False until

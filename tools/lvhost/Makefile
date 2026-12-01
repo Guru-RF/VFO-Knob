@@ -46,7 +46,7 @@ FONT_OBJS := obj/fonts/lv_font_montserrat_20.o obj/fonts/lv_font_montserrat_28.o
 # Warnings on for the code under test; LVGL's headers are LVGL's.
 WFLAGS := -O2 -g -DLV_CONF_INCLUDE_SIMPLE -I. -isystem $(LVGL) -I$(UI)/include $(FONTS) -Wall -Wextra
 OUT ?= .
-SLABS := slab_flex slab_icom slab_svx slab_phone slab_uber slab_aether slab_setup slab_kiwi slab_owrx \
+SLABS := slab_flex slab_icom slab_icombt slab_svx slab_phone slab_uber slab_aether slab_setup slab_kiwi slab_owrx \
          slab_websdr slab_epibeam slab_adsb slab_ais slab_clock slab_weather slab_wifitest slab_tc slab_tctag
 all: vu_compare chooser kiwi_face readout clockfaces $(SLABS)
 obj/%.o: $(LVGL)/%.c lv_conf.h
@@ -99,7 +99,7 @@ readout-check: readout
 # slab: ui.c on the host, its ESP-IDF names from stub/ -- the display, the
 # touch and the lock the harness's (slab.c) -- once per face.
 UI_SRCS := $(UI)/ui.c $(UI)/fit_text.c $(UI)/vu_band.c $(UI)/font_mic_14.c $(UI)/font_btmic_28.c $(UI)/font_hack_46.c \
-           $(UI)/font_svx_icons_24.c $(ROOT)/components/vfo_core/src/beam.c \
+           $(UI)/font_svx_icons_24.c $(ROOT)/components/vfo_core/src/beam.c $(ROOT)/components/vfo_core/src/vfo_tune.c \
            $(UI)/saver.c $(UI)/clockface.c $(UI)/font_matrix_18.c $(UI)/font_hack_96.c
 SLAB_FLAGS := -O1 -g -DLV_CONF_INCLUDE_SIMPLE -Istub -I. -isystem $(LVGL) -I$(UI) -I$(UI)/include \
               -I$(ROOT)/components/net_prov/include -I$(ROOT)/components/vfo_core/include \
@@ -109,6 +109,10 @@ slab_flex: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
 	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_MULTIFLEX=1 -DVFO_HAS_SDR=1 slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
 slab_icom: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
 	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_ICOM=1 -DVFO_HAS_SDR=1 slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
+# icombt: the Icom face with VFO_BT_RADIO, as CMakeLists.txt builds it --
+# its own runs (slab.c icombt_chan), GitHub #34's channel step absent.
+slab_icombt: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
+	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_ICOM=1 -DVFO_BT_RADIO=1 slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
 slab_svx: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
 	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_SVXCONNECT=1 slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
 slab_tc: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)

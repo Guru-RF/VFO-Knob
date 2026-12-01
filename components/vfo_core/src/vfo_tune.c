@@ -1,7 +1,9 @@
 #include "vfo_tune.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 /* Band boundaries in detents/second. Each rung is x1.75 in velocity and x2.2
  * in multiplier, so effective Hz/s grows roughly as v^1.35 -- superlinear
@@ -138,4 +140,67 @@ int64_t tune_apply(tune_t *t, int32_t detents, uint8_t accel_mult,
         t->step_units = 0;
     }
     return t->f_display;
+}
+
+/* ------------------------------------------------------- channel steps */
+
+const int32_t TUNE_CHAN_STEPS[TUNE_CHAN_N] = {
+    5000, 6250, 12500, 25000, 50000,
+};
+
+bool tune_chan_valid(int32_t hz)
+{
+    for (int i = 0; i < TUNE_CHAN_N; i++)
+        if (TUNE_CHAN_STEPS[i] == hz) return true;
+    return false;
+}
+
+bool tune_chan_mode(const char *mode)
+{
+    /* Analog FM and AM as the Icom client reports them (icom_client.c
+     * MODES): "am", "fm", and the IC-R8600's synchronous AM, "sam". Not DV
+     * or any digital voice, and not WFM -- broadcast FM, on no 5-50 kHz
+     * raster (GitHub #34: "only for FM/AM"). */
+    static const char *const M[] = { "am", "sam", "fm" };
+    if (!mode) return false;
+    for (size_t i = 0; i < sizeof M / sizeof M[0]; i++)
+        if (!strcasecmp(mode, M[i])) return true;
+    return false;
+}
+
+int32_t tune_chan_decade(int32_t step_hz)
+{
+    int32_t d = 1;
+    while (step_hz >= 10 && d <= 100000000) { step_hz /= 10; d *= 10; }
+    return d;
+}
+
+int32_t tune_chan_follow(tune_chan_t *c, const char *mode, int64_t f_hz,
+                         int32_t setting_hz, int32_t step_now)
+{
+    if (!c) return 0;
+    const bool in = tune_chan_valid(setting_hz) && tune_chan_mode(mode) &&
+                    f_hz >= TUNE_CHAN_FROM_HZ;
+    if (in) {
+        if (c->in && c->chan_hz == setting_hz && !strcasecmp(c->mode, mode)) return 0;
+        if (!c->in) c->digit_hz = step_now;
+        c->in      = true;
+        c->chan_hz = setting_hz;
+        snprintf(c->mode, sizeof c->mode, "%s", mode);
+        return setting_hz != step_now ? setting_hz : 0;
+    }
+    if (!c->in) return 0;
+    c->in = false;
+    /* A tap chose another step meanwhile: that one stays. */
+    if (step_now != c->chan_hz) return 0;
+    int32_t back = c->digit_hz > 0 ? c->digit_hz : 1000;
+    /* From 1 GHz up there is no 10 Hz digit (ui.c). */
+    if (f_hz >= 1000000000LL && back < 100) back = 100;
+    return back != step_now ? back : 0;
+}
+
+int32_t tune_chan_tap(const tune_chan_t *c, int32_t digit_hz)
+{
+    if (c && c->in && digit_hz == tune_chan_decade(c->chan_hz)) return c->chan_hz;
+    return digit_hz;
 }

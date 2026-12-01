@@ -75,4 +75,43 @@ void tune_assign(tune_t *t, int64_t f);
 int64_t tune_apply(tune_t *t, int32_t detents, uint8_t accel_mult,
                    uint32_t dt_ms, int64_t lo_hz, int64_t hi_hz);
 
+/* Channel steps (GitHub #34): in analog FM and AM -- not DV, not WFM -- from
+ * 27 MHz up (CB, 10 m and every band above), a step that is no decade: 5,
+ * 6.25, 12.5, 25 or 50 kHz. Off until chosen -- a
+ * tap on the step's name on the Icom firmware's face, or its configuration
+ * page. Entering FM or AM up there, or crossing 27 MHz in it, the knob takes
+ * the channel step; a tap on a digit is its decade for a while, and the digit
+ * the channel step sits under (10 kHz for 12.5) gives the channel step back;
+ * leaving, the step comes back as it was. */
+#define TUNE_CHAN_FROM_HZ 27000000
+
+/* The steps it may be, in Hz: TUNE_CHAN_N of them, ascending. */
+#define TUNE_CHAN_N 5
+extern const int32_t TUNE_CHAN_STEPS[TUNE_CHAN_N];
+bool    tune_chan_valid(int32_t hz);
+
+/* The modes it applies in: am, sam and fm, any case. */
+bool    tune_chan_mode(const char *mode);
+
+/* The digit a step is shown under: its decade, 10 kHz for 12.5 kHz. */
+int32_t tune_chan_decade(int32_t step_hz);
+
+typedef struct {
+    bool    in;                /* the channel step's zone: FM or AM, from 27 MHz */
+    char    mode[8];           /* ...the mode it was entered in */
+    int32_t chan_hz;           /* ...and the step it was entered with */
+    int32_t digit_hz;          /* the step from before, to go back to */
+} tune_chan_t;
+
+/* Fed the radio's mode and frequency, the setting (0: off) and the step now,
+ * each time they may have changed: the step to take, or 0 for none. Entering
+ * the zone -- or in it, another mode, or another setting -- the channel step;
+ * leaving it, the step from before, unless a tap chose another meanwhile. */
+int32_t tune_chan_follow(tune_chan_t *c, const char *mode, int64_t f_hz,
+                         int32_t setting_hz, int32_t step_now);
+
+/* A tap on a digit whose decade is digit_hz: the step it gives. In the zone
+ * the digit the channel step is shown under gives the channel step. */
+int32_t tune_chan_tap(const tune_chan_t *c, int32_t digit_hz);
+
 #endif /* VFO_TUNE_H */
