@@ -28,6 +28,7 @@ esp_err_t ui_init(void);
 typedef struct {
     int64_t  freq_hz;
     int32_t  step_hz;
+    int32_t  chan_step_hz; /* the FM and AM channel step chosen, 0 off (GitHub #34) */
     uint8_t  accel_mult;
     const char *mode;
     int32_t  filt_lo, filt_hi;
@@ -372,6 +373,7 @@ typedef struct {
     bool     have_vm;       bool    vm_mem;     /* V/M: memory mode, or the VFO */
     bool     have_spot;     uint32_t spot_hz;  char spot_mode[5];  /* a spot: tune there */
     bool     have_band;     uint8_t band;       /* a receiver's band, by its place (ui_set_bands) */
+    bool     have_chan_step; int32_t chan_step_hz; /* FM and AM's channel step, 0 off (GitHub #34) */
 } ui_commit_t;
 
 /* Non-zero if the operator accepted an edit, or a live editor moved (live

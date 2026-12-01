@@ -387,6 +387,13 @@ static int s_counts_per_detent = ENC_COUNTS_PER_DETENT_DEFAULT;
 /* Step decade is chosen by tapping a frequency digit. One value, shared: the
  * knob reads it, the UI writes it. */
 static _Atomic int32_t s_step_hz = 1000;
+#if NET_PROV_CHAN_STEP
+/* ...and in FM and AM from 27 MHz up, the channel step where one is set
+ * (GitHub #34): taken and given back by ui_task as the mode and the frequency
+ * change, and by the digit it sits under. ui_task's alone; the network
+ * Icom's alone, not icombt's (net_prov.h). */
+static tune_chan_t s_chan;
+#endif
 
 /* Set by net_task when there is no computer on the cable, and shown by
  * ui_task in the warning panel; see net_task for when and why. */
@@ -1360,6 +1367,9 @@ static void ui_task(void *arg)
         }
         int32_t req = ui_take_step_request();
         if (req) {
+#if NET_PROV_CHAN_STEP
+            req = tune_chan_tap(&s_chan, req);
+#endif
             atomic_store(&s_step_hz, req);
             radio_set_step(req);
             ESP_LOGI(TAG, "step -> %ld Hz", (long)req);
@@ -1374,6 +1384,14 @@ static void ui_task(void *arg)
                 ESP_LOGI(TAG, "mode -> %s", c.mode);
                 radio_set_mode(c.mode);
             }
+#if NET_PROV_CHAN_STEP
+            if (c.have_chan_step) {
+                /* Chosen on the face (GitHub #34): kept on the card, and taken
+                 * below as the radio's status is next read. */
+                ESP_LOGI(TAG, "FM/AM channel step -> %ld Hz", (long)c.chan_step_hz);
+                net_prov_save_chan_step(c.chan_step_hz);
+            }
+#endif
             if (c.have_filter) {
                 ESP_LOG_LEVEL_LOCAL(lv, TAG, "filter -> %ld..%ld",
                          (long)c.filt_lo, (long)c.filt_hi);
@@ -2133,6 +2151,20 @@ static void ui_task(void *arg)
         static radio_status_t st;
         radio_get_status(&st);
         s_rx_only = st.rx_only;
+#if NET_PROV_CHAN_STEP
+        {
+            /* The channel step, in FM or AM from 27 MHz -- and the step from
+             * before, out of it. The network Icom's alone (net_prov.h). */
+            const int32_t to = tune_chan_follow(&s_chan, st.mode, st.f_display,
+                                                net_prov_chan_step(),
+                                                atomic_load(&s_step_hz));
+            if (to) {
+                atomic_store(&s_step_hz, to);
+                radio_set_step(to);
+                ESP_LOGI(TAG, "step -> %ld Hz, %s", (long)to, s_chan.in ? "the channel's" : "as before");
+            }
+        }
+#endif
 #if VFO_RADIO_PHONE
         s_call_ringing = st.call == RADIO_CALL_IN;
         s_in_call = st.call == RADIO_CALL_OUT || st.call == RADIO_CALL_IN || st.call == RADIO_CALL_UP;
@@ -2256,6 +2288,7 @@ static void ui_task(void *arg)
             .has_sam       = st.has_sam,    /* the OpenWebRX's and WebSDR's: below */
             .freq_hz       = st.f_display,
             .step_hz       = atomic_load(&s_step_hz),
+            .chan_step_hz  = net_prov_chan_step(),
             .mode          = st.mode,
             .filt_lo       = st.filt_lo,
             .filt_hi       = st.filt_hi,

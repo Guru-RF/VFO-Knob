@@ -32,6 +32,7 @@
 #include "ota.h"
 #include "ptt_fsm.h"
 #include "radio.h"
+#include "vfo_tune.h"
 #if VFO_HAS_SDR || VFO_RADIO_KIWI
 #include "kiwi_mark.h"
 #include "sdr_rx.h"
@@ -339,12 +340,18 @@ static esp_err_t config_get(httpd_req_t *r)
     json_esc(c->radio_user, ruser, sizeof ruser);
     json_esc(ota_base_url(), base, sizeof base);
     json_esc(ota_root_url(), root, sizeof root);
+    /* The channel step in FM and AM (GitHub #34): the network Icom's alone,
+     * and absent on every other firmware -- icombt's too (net_prov.h). */
+    char chstep[24] = "";
+#if NET_PROV_CHAN_STEP
+    snprintf(chstep, sizeof chstep, "\"chstep\":%ld,", (long)net_prov_chan_step());
+#endif
     /* The password is deliberately not returned. The page sends one only when
      * the field is non-empty, so a save does not have to round-trip it. */
     int n = snprintf(buf, sizeof buf,
              "{\"host\":\"%s\",\"port\":%u,\"ssid\":\"%s\","
              "\"vol\":%u,\"mic\":%u,\"mich\":%u,"
-             "\"jack\":%u,\"txmic\":%u,\"sattrk\":%u,\"lockptt\":%u,\"bright\":%u,\"turn\":%u,\"beamn\":%u,"
+             "\"jack\":%u,\"txmic\":%u,\"sattrk\":%u,%s\"lockptt\":%u,\"bright\":%u,\"turn\":%u,\"beamn\":%u,"
              "\"user\":\"%s\",\"defaultpw\":%s,\"pwforce\":%s,\"otah\":%u,"
              "\"ss\":%u,\"ssa\":%u,\"ssd\":%u,\"ssb\":%u,\"tz\":\"%s\",\"h24\":%s,"
              "\"ckface\":%u,\"cksec\":%s,"
@@ -355,7 +362,7 @@ static esp_err_t config_get(httpd_req_t *r)
              (unsigned)net_prov_volume(), (unsigned)net_prov_mic_gain(),
              (unsigned)net_prov_mic_gain_headset(),
              (unsigned)net_prov_jack_db(), (unsigned)net_prov_tx_mic(), (unsigned)net_prov_sat_track(),
-             (unsigned)net_prov_lock_ptt(),
+             chstep, (unsigned)net_prov_lock_ptt(),
              (unsigned)net_prov_brightness(),
              (unsigned)net_prov_turned(), (unsigned)net_prov_beam_dirs(),
              user,
@@ -587,6 +594,12 @@ static esp_err_t config_post(httpd_req_t *r)
     if (field_num(body, "lockptt", &v) && (v == 0 || v == 1)) net_prov_save_lock_ptt(v);
     /* The PTT slab: 1 held to transmit, 0 a toggle. From the next press. */
     if (field_num(body, "ptthold", &v) && (v == 0 || v == 1)) net_prov_save_ptt_hold(v);
+#if NET_PROV_CHAN_STEP
+    /* Off, or one of the channel steps: anything else is left as it was. The
+     * network Icom's alone (net_prov.h): elsewhere the field is ignored. */
+    if (field_num(body, "chstep", &v) && (v == 0 || tune_chan_valid((int32_t)v)))
+        net_prov_save_chan_step((int32_t)v);
+#endif
 
     ESP_LOGI(TAG, "config saved: host=%s:%u ssid=\"%s\" vol=%u mic=%u",
              cfg.radio_host, (unsigned)cfg.radio_port, cfg.ssid,
@@ -2760,6 +2773,12 @@ static esp_err_t radio_get(httpd_req_t *r)
      * firmware's noise filter). */
     o += snprintf(j + o, sizeof j - o, ",\"have_snr\":%s,\"snr\":%.1f",
                   st.have_snr ? "true" : "false", (double)st.snr_db);
+#if NET_PROV_CHAN_STEP
+    /* The channel step in FM and AM from 27 MHz (GitHub #34), 0 off: the
+     * remote's buttons have it beside the decades. The network Icom's alone:
+     * without it the remote has the decades only (radio.html stepsSync). */
+    o += snprintf(j + o, sizeof j - o, ",\"chstep\":%ld", (long)net_prov_chan_step());
+#endif
     /* A receiver, and its squelch (the IC-R8600). */
     o += snprintf(j + o, sizeof j - o, ",\"rx_only\":%s,\"has_squelch\":%s,\"squelch\":%u",
                   st.rx_only ? "true" : "false",

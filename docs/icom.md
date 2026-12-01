@@ -93,8 +93,8 @@ Until the radio answers, the knob says so, with its own addresses:
 | **Band** | the band editor | the band's own frequency, on a tap on the panel — only the bands the radio has: on the IC-9700 2 m, 70 cm and 23 cm; on the IC-7300MK2 HF to 4 m; on the IC-905 2 m to 3 cm |
 | **Mode** | the mode editor | USB, LSB, CW, CW-R, AM, FM, RTTY, DIGU, DIGL — on the IC-R8600 WFM in place of DIGU and DIGL |
 | **Filter** | the filter editor | the radio's FIL1, FIL2, FIL3 |
-| **Frequency** | a digit: the tuning step | the underlined digit is the step; from 1 MHz up the digits under it stay as they are; from 1 GHz up the digits read MMMM.kkk.h, and from 10 GHz (the IC-905's 3 cm) the first of them reads 10: 10368.200.0 |
-| **Step, RIT** | RIT: its editor, 10 Hz a detent, the first onto the 10 Hz grid | RIT in amber when set; none on the IC-R8600 |
+| **Frequency** | a digit: the tuning step | the underlined digit is the step; from 1 MHz up the digits under it stay as they are; from 1 GHz up the digits read MMMM.kkk.h, and from 10 GHz (the IC-905's 3 cm) the first of them reads 10: 10368.200.0; in FM and AM from 27 MHz, the channel step [when one is chosen](#channel-steps-in-fm-and-am) |
+| **Step, RIT** | RIT: its editor, 10 Hz a detent, the first onto the 10 Hz grid; in FM and AM from 27 MHz, the step: [its channel step](#channel-steps-in-fm-and-am) | RIT in amber when set; none on the IC-R8600 |
 | **Volume, mic gain** | their editors | the knob's own levels; the IC-R8600 has only the volume |
 | **PTT** | key, and key off; on the IC-7610, hold: the antenna | see [Transmitting](#transmitting) and [the antennas](#main-sub-and-the-antennas-ic-7610); on the IC-705 and the IC-9700 a held press keys as it lifts; on the IC-R8600 **RECEIVER**, nothing to key — hold: the antenna |
 
@@ -113,6 +113,29 @@ band. Tap a digit to tune by that decade. From the 1 MHz digit up, the
 digits under it stay as they are: at the 10 MHz digit, 145.500 goes to 155.500.
 
 ![Turn to tune, tap a digit for its step](icom/03-tune.svg)
+
+### Channel steps in FM and AM
+
+With the radio on WiFi or the LAN (not [over
+Bluetooth](#over-bluetooth-ic-705)), in FM and AM from 27 MHz up (CB, 10 m,
+6 m, 4 m, 2 m, 70 cm and the bands above), the knob can tune by a channel's
+step instead: 5, 6.25, 12.5, 25 or 50 kHz. DV and WFM keep the digits' steps.
+Tap the step's name, at the left under the frequency, and turn to choose; a
+tap on the panel sets it. **OFF** is the digits' steps, as in SSB, and it is
+off until you choose one. The configuration page has the same choice, under
+**FM and AM from 27 MHz: the step**, and the knob keeps it on its card when it
+restarts.
+
+![A tap on the step, in FM on 2 m: its channel steps](icom/34-channel-pick.svg)
+
+With 12.5 kHz the knob lands on the channels (145.525, 145.537.50, 145.550),
+and the step reads 12.5 kHz under the 10 kHz digit. A tap on another digit
+tunes by that digit's step for a while, and a tap on the digit the channel
+step sits under brings it back: the 10 kHz digit for 12.5 kHz, the 1 kHz digit
+for 6.25 kHz. In another mode, or below 27 MHz, the step goes back to the one
+you had before, and a tap on the step's name does nothing there.
+
+![FM on 2 m: a channel's step, 12.5 kHz](icom/34-channel-step.svg)
 
 ## Changing a setting
 
@@ -410,7 +433,7 @@ knob's page and its updates. It is a **beta**.
 | The S-meter, AGC, preamp, RF gain, RIT | The knob's microphone: an over is the radio's own microphone's |
 | Memory mode, V/M, the band | A headset or speaker on the knob: the second chip is the radio's |
 | The PTT, as on the network — not yet tried on the air | The spectrum and waterfall, and a web SDR beside it |
-| **VOLUME** is the radio's AF gain, **MIC GAIN** its MIC gain — not yet tried on a radio | |
+| **VOLUME** is the radio's AF gain, **MIC GAIN** its MIC gain — not yet tried on a radio | FM and AM's [channel steps](#channel-steps-in-fm-and-am): the digits' steps alone |
 | What the radio reports when you turn its own dial or its AF gain | |
 
 **The PTT** keys the radio as over the network, and the radio transmits from

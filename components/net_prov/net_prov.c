@@ -17,6 +17,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/semphr.h"
 #include "kvstore.h"
+#include "vfo_tune.h"
 #if VFO_RADIO_ADSB
 #include "adsb.h"
 #endif
@@ -363,6 +364,9 @@ static uint8_t  s_beam_dir;         /* ...and the one the beam was left on, 0 = 
 static uint8_t  s_jack_db;          /* the jack's level above the VOLUME, dB */
 static uint8_t  s_tx_mic;           /* NET_TX_*: what AetherSDR or an Icom transmits with */
 static uint8_t  s_sat_track;        /* NET_SAT_*: the IC-9700's uplink, on a turn */
+#if NET_PROV_CHAN_STEP
+static int32_t  s_chan_step;        /* FM and AM from 27 MHz, Hz: 0 off */
+#endif
 static bool     s_lock_ptt;         /* the face's lock leaves the PTT */
 static bool     s_has_batt;         /* this knob has run on its battery */
 static bool     s_ptt_hold;         /* the PTT slab held to transmit, not a toggle */
@@ -890,6 +894,13 @@ void net_prov_load_settings(void)
     if (kv_get_u8(h, "jackdb", &v) == ESP_OK && v <= NET_PROV_JACK_DB_MAX && v % 3 == 0) s_jack_db = v;
     if (kv_get_u8(h, "txmic", &v) == ESP_OK && v <= NET_TX_RADIO) s_tx_mic = v;
     if (kv_get_u8(h, "sattrk", &v) == ESP_OK && v <= NET_SAT_REVERSE) s_sat_track = v;
+#if NET_PROV_CHAN_STEP
+    {
+        uint16_t cs;                         /* in 10 Hz: 1250 is 12.5 kHz */
+        if (kv_get_u16(h, "chstep", &cs) == ESP_OK && tune_chan_valid((int32_t)cs * 10))
+            s_chan_step = (int32_t)cs * 10;
+    }
+#endif
     if (kv_get_u8(h, "lockptt", &v) == ESP_OK && v <= 1) s_lock_ptt = v;
     if (kv_get_u8(h, "hasbatt", &v) == ESP_OK && v == 1) s_has_batt = true;
     if (kv_get_u8(h, "ptthold", &v) == ESP_OK) s_ptt_hold = v != 0;
@@ -1674,6 +1685,29 @@ void net_prov_save_sat_track(uint8_t track)
     s_sat_track = track;
     kv_set_u8(kv(), "sattrk", track);
     kv_commit_now(kv());
+}
+
+/* The Icom firmware's over WiFi or the LAN alone (GitHub #34): elsewhere --
+ * icombt too -- off, whatever the card. */
+int32_t net_prov_chan_step(void)
+{
+#if NET_PROV_CHAN_STEP
+    return s_chan_step;
+#else
+    return 0;
+#endif
+}
+
+void net_prov_save_chan_step(int32_t hz)
+{
+#if NET_PROV_CHAN_STEP
+    if ((hz != 0 && !tune_chan_valid(hz)) || hz == s_chan_step) return;
+    s_chan_step = hz;
+    kv_set_u16(kv(), "chstep", (uint16_t)(hz / 10));
+    kv_commit_now(kv());
+#else
+    (void)hz;
+#endif
 }
 
 bool net_prov_lock_ptt(void) { return s_lock_ptt; }

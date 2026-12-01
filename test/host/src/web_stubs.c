@@ -23,6 +23,7 @@
 #include "ota.h"
 #include "shim.h"
 #include "ui.h"
+#include "vfo_tune.h"
 
 /* ------------------------------------------------------------ the log */
 
@@ -78,6 +79,9 @@ void net_prov_save_tx_mic(uint8_t src) { if (src <= 1) s_tx_mic = src; }
 static uint8_t s_sat_track;
 uint8_t net_prov_sat_track(void) { return s_sat_track; }
 void net_prov_save_sat_track(uint8_t track) { if (track <= 2) s_sat_track = track; }
+static int32_t s_chan_step;
+int32_t net_prov_chan_step(void) { return s_chan_step; }
+void net_prov_save_chan_step(int32_t hz) { if (hz == 0 || tune_chan_valid(hz)) s_chan_step = hz; }
 static bool s_lock_ptt;
 bool net_prov_lock_ptt(void) { return s_lock_ptt; }
 void net_prov_save_lock_ptt(bool keys) { s_lock_ptt = keys; }

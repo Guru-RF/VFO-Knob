@@ -234,6 +234,42 @@ SOME static lv_obj_t *label_from(lv_obj_t *o, const char *prefix)
     return NULL;
 }
 
+/* The tuning step's underline: a 22 x 3 bar on the screen itself -- the
+ * middle of it, or -1. */
+SOME static int underline_x(void)
+{
+    lv_obj_t *scr = lv_screen_active();
+    for (uint32_t i = 0; i < lv_obj_get_child_count(scr); i++) {
+        lv_obj_t *o = lv_obj_get_child(scr, (int32_t)i);
+        if (lv_obj_check_type(o, &lv_label_class) || !visible(o)) continue;
+        lv_area_t a;
+        lv_obj_get_coords(o, &a);
+        if (lv_area_get_width(&a) == 22 && lv_area_get_height(&a) == 3) return (a.x1 + a.x2 + 1) / 2;
+    }
+    return -1;
+}
+/* A label touching another visible label with text: words on words. */
+static bool overlaps_in(lv_obj_t *o, lv_obj_t *l, const lv_area_t *al)
+{
+    if (o != l && lv_obj_check_type(o, &lv_label_class) && visible(o) && lv_label_get_text(o)[0]) {
+        lv_area_t a;
+        lv_obj_get_coords(o, &a);
+        if (a.x1 <= al->x2 && al->x1 <= a.x2 && a.y1 <= al->y2 && al->y1 <= a.y2) {
+            printf("  overlap: \"%s\" and \"%s\"\n", lv_label_get_text(l), lv_label_get_text(o));
+            return true;
+        }
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++)
+        if (overlaps_in(lv_obj_get_child(o, (int32_t)i), l, al)) return true;
+    return false;
+}
+SOME static bool overlaps_any(lv_obj_t *l)
+{
+    lv_area_t al;
+    lv_obj_get_coords(l, &al);
+    return overlaps_in(lv_screen_active(), l, &al);
+}
+
 /* ---- checks ---- */
 static int n_run, n_fail;
 static const char *where = "";
@@ -304,6 +340,7 @@ static void snap(const char *dir, const char *name)
 #define SLAB_Y 300
 #define PANEL_X 180
 #define PANEL_Y 174
+#define STEP_NAME_X 82                   /* a transceiver's step, at the left under the digits */
 #define OUTSIDE_X 180
 #define OUTSIDE_Y 60
 
@@ -1188,7 +1225,7 @@ SOME static void gear_nolink_sweep(int gx, int gy, bool anywhere)
  * next. LOCK, narrowed, still locks. Pictures: the card with both pills. */
 #define SBY_X (180 + 54)                   /* ui.c SBY_DX */
 #define SBY_LOCK_X (180 - 69)              /* ui.c SBY_LOCK_DX */
-static void standby_sweep(const char *dir)
+SOME static void standby_sweep(const char *dir)
 {
     const ui_state_t keep = st;
     ui_commit_t c;
@@ -2186,7 +2223,7 @@ static void runs(const char *dir)
     sdr_reading(dir, "flex", "SLOW", "+32 dB");
 }
 #elif VFO_RADIO_ICOM
-static void ic7610(void)
+SOME static void ic7610(void)
 {
     base();
     strcpy(st.agc, "mid");
@@ -2198,6 +2235,54 @@ static void ic7610(void)
     st.max_w = 100;
 }
 
+#if VFO_BT_RADIO
+/* icombt, the IC-705 over Bluetooth (GitHub #34): no channel step there. Its
+ * step's name is no control, in FM on 2 m or anywhere, whatever the setting
+ * passed; the digits' decades as ever; RIT and the volume their own. The
+ * network Icom's list is slab_icom's (runs, "IC-9700 (#34)"). */
+static void icombt_chan(const char *dir)
+{
+    ui_commit_t c;
+    static const int X0[8] = { 70, 98, 126, 166, 194, 222, 262, 290 };
+    base();
+    strcpy(st.agc, "mid");
+    st.has_memories = true;
+    static const struct { const char *mode; int64_t f; } AT[] = {
+        { "fm", 145500000 }, { "FM", 27000000 }, { "am", 433025000 }, { "sam", 145500000 },
+        { "fm", 1296500000 }, { "usb", 14074000 }, { "dv", 145375000 },
+    };
+    for (size_t i = 0; i < sizeof AT / sizeof *AT; i++) {
+        where = "icombt (#34): the step's name opens no channel step list";
+        st.mode = AT[i].mode; st.freq_hz = AT[i].f; st.step_hz = 1000;
+        st.chan_step_hz = 12500;                     /* even passed one: none */
+        run(60); quiet();
+        tap_at(STEP_NAME_X, 228, 60);
+        CHECK(!ui_edit_active() && !shown("FM/AM STEP") && !commit(&c));
+        CHECK(ui_take_step_request() == 0);
+        printf("  icombt %s %.4f MHz: no list\n", AT[i].mode, (double)AT[i].f / 1e6);
+    }
+    where = "icombt (#34): a 12.5 kHz step reported moves no digit's underline";
+    st.mode = "fm"; st.freq_hz = 145500000; st.step_hz = 1000; run(60);
+    tap_at(X0[5], 176, 60);
+    CHECK(ui_take_step_request() == 1000);
+    st.step_hz = 12500; run(60);                     /* the face's sync is the network Icom's */
+    CHECK(underline_x() == X0[5]);
+    st.step_hz = 1000; run(60);
+    where = "icombt (#34): a digit's decade, as ever";
+    tap_at(X0[4], 176, 60);
+    CHECK(ui_take_step_request() == 10000);          /* not 12.5 kHz */
+    st.step_hz = 10000; run(60);
+    CHECK(underline_x() == X0[4] && shown("10 kHz"));
+    tap_at(X0[5], 176, 60); (void)ui_take_step_request(); st.step_hz = 1000; run(60);
+    where = "icombt (#34): RIT beside the step, its own";
+    tap_at(PANEL_X - 20, 228, 60);
+    CHECK(ui_edit_active() && shown("RIT") && !shown("FM/AM STEP"));
+    tap_at(OUTSIDE_X, OUTSIDE_Y, 80); settle(); quiet();
+    picture(dir, "icombt-step-fm");
+}
+
+static void runs(const char *dir) { icombt_chan(dir); }
+#else  /* the network Icom's */
 static void runs(const char *dir)
 {
     ui_commit_t c;
@@ -2278,6 +2363,19 @@ static void runs(const char *dir)
     CHECK(!ui_edit_active());
     settle(); quiet();
 
+    where = "IC-R8600 (#34): its step's name, beside the volume, in FM on 2 m";
+    st.mode = "fm"; st.freq_hz = 145500000; run(60);
+    tap_at(PANEL_X - 56, 228, 60);
+    CHECK(ui_edit_active() && shown("FM/AM STEP"));
+    tap_at(OUTSIDE_X, OUTSIDE_Y, 80); settle(); quiet();
+    tap_at(PANEL_X + 40, 228, 60);                 /* the volume, as ever */
+    CHECK(ui_edit_active() && shown("VOLUME"));
+    tap_at(OUTSIDE_X, OUTSIDE_Y, 80); settle(); quiet();
+    st.mode = "usb"; st.freq_hz = 14074000; run(60);
+    tap_at(PANEL_X - 56, 228, 60);
+    CHECK(!ui_edit_active());
+    settle(); quiet();
+
     where = "IC-R8600: RECEIVER, the battery beside the logo -- or the speaker";
     st.have_batt = true;
     for (int spk = 0; spk < 2; spk++) {
@@ -2331,6 +2429,113 @@ static void runs(const char *dir)
         tap_at(X0[5], 176, 60);                          /* back to 1 kHz, as a knob starts */
         CHECK((st.step_hz = ui_take_step_request()) == 1000);
         run(60);
+
+        /* GitHub #34: a channel step, in FM from 27 MHz -- app_main.c sets it,
+         * and the face underlines the digit of its decade and names it. */
+        static const struct { int64_t f; int32_t hz; int dig; const char *says; } CH[] = {
+            { 145537500, 12500, 4, "12.5 kHz" }, { 433025000, 25000, 4, "25 kHz" },
+            { 145506250,  6250, 5, "6.25 kHz" }, { 29620000,  5000, 5, "5 kHz" },
+            { 145550000, 50000, 4, "50 kHz" },
+        };
+        st.mode = "fm";
+        for (size_t i = 0; i < sizeof CH / sizeof *CH; i++) {
+            where = "IC-9700 (#34): a channel step, underlined at its decade's digit";
+            st.freq_hz = CH[i].f; st.step_hz = CH[i].hz; run(60);
+            CHECK(shown(CH[i].says));
+            CHECK(underline_x() == X0[CH[i].dig]);
+            CHECK(ui_take_step_request() == 0);         /* the face asks for nothing */
+            lv_obj_t *l = label_from(lv_screen_active(), CH[i].says);
+            CHECK(l && !overlaps_any(l));
+            printf("  channel step %s: under digit %d\n", CH[i].says, CH[i].dig);
+        }
+        st.freq_hz = 145537500; st.step_hz = 12500; run(60);
+        picture(dir, "icom-step-channel");
+
+        /* ...chosen on the face: a tap on the step's name, in FM or AM from
+         * 27 MHz -- the list OFF, 5, 6.25, 12.5, 25, 50 kHz -- set with a tap
+         * on the panel; app_main.c keeps it on the card. */
+        where = "IC-9700 (#34): the step's name, a channel step's list";
+        st.chan_step_hz = 0; st.freq_hz = 145500000; st.step_hz = 1000; run(60);
+        (void)ui_take_step_request(); quiet();
+        tap_at(STEP_NAME_X, 228, 60);
+        CHECK(ui_edit_active() && shown("FM/AM STEP") && shown("OFF"));
+        CHECK(ui_take_step_request() == 0 && !commit(&c));
+        static const char *const LIST[] = { "5 kHz", "6.25 kHz", "12.5 kHz", "25 kHz", "50 kHz" };
+        for (int i = 0; i < 5; i++) {
+            ui_edit_rotate(1); run(30);
+            CHECK(shown(LIST[i]));
+        }
+        ui_edit_rotate(1); run(30);
+        CHECK(shown("50 kHz"));                         /* the end of it */
+        ui_edit_rotate(-2); run(30);
+        CHECK(shown("12.5 kHz"));
+        picture(dir, "icom-step-channel-pick");
+        tap_at(PANEL_X, PANEL_Y, 80); run(20);
+        CHECK(commit(&c) && c.have_chan_step && c.chan_step_hz == 12500);
+        CHECK(!ui_edit_active() && ui_take_step_request() == 0);
+        /* Opened again, on the one chosen; through untouched, no change. */
+        st.chan_step_hz = 12500; st.step_hz = 12500; run(60);
+        tap_at(STEP_NAME_X, 228, 60);
+        CHECK(ui_edit_active() && shown("12.5 kHz"));
+        tap_at(PANEL_X, PANEL_Y, 80); run(20);
+        CHECK(!commit(&c) || !c.have_chan_step);
+        /* ...a tap beside the panel leaves it as it was. */
+        tap_at(STEP_NAME_X, 228, 60);
+        ui_edit_rotate(-3); run(30);
+        CHECK(shown("OFF"));
+        tap_at(OUTSIDE_X, OUTSIDE_Y, 80); run(20);
+        CHECK(!ui_edit_active() && (!commit(&c) || !c.have_chan_step));
+        /* ...and OFF, chosen: 0. */
+        tap_at(STEP_NAME_X, 228, 60);
+        ui_edit_rotate(-3); run(30);
+        tap_at(PANEL_X, PANEL_Y, 80); run(20);
+        CHECK(commit(&c) && c.have_chan_step && c.chan_step_hz == 0);
+        st.chan_step_hz = 12500; run(60);
+        quiet();
+        /* Elsewhere the step's name is no control: SSB on 2 m, FM under
+         * 27 MHz, memory mode. RIT beside it stays RIT's. */
+        where = "IC-9700 (#34): no list out of FM and AM from 27 MHz";
+        st.mode = "usb"; st.freq_hz = 144300000; st.step_hz = 1000; run(60);
+        tap_at(STEP_NAME_X, 228, 60);
+        CHECK(!ui_edit_active() && !commit(&c));
+        /* ...nor DV or WFM on 2 m: analog FM and AM alone ("only for FM/AM"). */
+        static const char *const NOT_CH[] = { "dv", "DV", "wfm" };
+        for (size_t i = 0; i < sizeof NOT_CH / sizeof *NOT_CH; i++) {
+            st.mode = NOT_CH[i]; st.freq_hz = 145375000; run(60);
+            tap_at(STEP_NAME_X, 228, 60);
+            CHECK(!ui_edit_active() && !commit(&c) && !shown("FM/AM STEP"));
+            printf("  %s on 2 m: no channel step list\n", NOT_CH[i]);
+        }
+        st.mode = "fm"; st.freq_hz = 26965000; run(60);
+        tap_at(STEP_NAME_X, 228, 60);
+        CHECK(!ui_edit_active() && !commit(&c));
+        st.freq_hz = 27000000; run(60);                 /* 27 MHz itself is in */
+        tap_at(STEP_NAME_X, 228, 60);
+        CHECK(ui_edit_active() && shown("FM/AM STEP"));
+        tap_at(OUTSIDE_X, OUTSIDE_Y, 80); settle(); quiet();
+        tap_at(PANEL_X - 20, 228, 60);                     /* RIT, as ever */
+        CHECK(ui_edit_active() && shown("RIT") && !shown("FM/AM STEP"));
+        tap_at(OUTSIDE_X, OUTSIDE_Y, 80); settle(); quiet();
+        st.freq_hz = 145537500; st.step_hz = 12500; run(60);
+        (void)ui_take_step_request(); quiet();
+        /* A tap on a digit asks for its decade; app_main.c makes the 10 kHz
+         * digit's the channel step (vfo_tune.c tune_chan_tap). */
+        tap_at(X0[5], 176, 60);
+        CHECK(ui_take_step_request() == 1000);
+        st.step_hz = 1000; run(60);
+        CHECK(underline_x() == X0[5] && shown("1 kHz"));
+        tap_at(X0[4], 176, 60);
+        CHECK(ui_take_step_request() == 10000);
+        st.step_hz = 12500; run(60);
+        CHECK(underline_x() == X0[4] && shown("12.5 kHz"));
+        /* 23 cm: the digits move over, the channel step stays. */
+        where = "IC-9700 (#34): a channel step over 1 GHz";
+        st.freq_hz = 1296525000; st.step_hz = 25000; run(60);
+        CHECK(ui_take_step_request() == 0);
+        CHECK(shown("25 kHz"));
+        st.freq_hz = 14074000; st.mode = "usb"; st.step_hz = 1000; run(60);
+        CHECK(underline_x() == X0[5] && shown("1 kHz"));
+        (void)ui_take_step_request();
     }
     settle(); quiet();
 
@@ -2394,6 +2599,7 @@ static void runs(const char *dir)
     settle(); quiet();
     sdr_reading(dir, "icom", "SLOW", "OFF");
 }
+#endif /* VFO_BT_RADIO */
 #elif VFO_RADIO_SVXCONNECT || VFO_RADIO_AETHERSDR
 /* The reflector's face and AetherSDR's: the slab as the others', in each
  * one's palette. On the reflector's, the knob's battery over the talker,

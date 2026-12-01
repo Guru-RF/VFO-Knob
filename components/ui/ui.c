@@ -10,6 +10,7 @@
 #include "saver.h"
 #include "clockface.h"
 #include "wallclock.h"
+#include "vfo_tune.h"                         /* FM and AM's channel steps (GitHub #34) */
 #if VFO_RADIO_ADSB || VFO_RADIO_AIS
 #include "adsb.h"                            /* the radar's map and arithmetic, ships' too */
 #endif
@@ -1145,7 +1146,7 @@ typedef enum { ED_NONE = 0, ED_BAND, ED_MODE, ED_FILTER, ED_AGC, ED_GAIN,
                ED_GROUP, ED_RIT, ED_VOL, ED_MIC, ED_RX, ED_ANT, ED_MENU,
                ED_CHOICE, ED_RFGAIN, ED_POWER, ED_TUNER, ED_SQUELCH, ED_RXSRC,
                ED_BALANCE, ED_RADIO, ED_VM, ED_SPOT, ED_SSTV, ED_CALLS,
-               ED_TXANT } edit_t;
+               ED_TXANT, ED_CHSTEP } edit_t;
 static edit_t  s_edit;
 static int     s_edit_idx;
 static int     s_edit_from, s_edit_n;  /* where the receiver's opened; how many */
@@ -1866,6 +1867,16 @@ static bool other_ear(void)
     return false;
 }
 
+RADIO_ONLY static const char *step_name(int32_t hz);
+
+/* Analog FM or AM (not DV, not WFM) from 27 MHz up, on a
+ * frequency's own digits: where a channel step may be chosen (GitHub #34). */
+RADIO_ONLY static bool chan_zone(const ui_state_t *st)
+{
+    return st->link_ok && st->mem_state == UI_MEM_OFF && tune_chan_mode(st->mode) &&
+           st->freq_hz >= TUNE_CHAN_FROM_HZ;
+}
+
 static void edit_render(void)
 {
     if (s_edit == ED_NONE) {
@@ -1969,6 +1980,13 @@ static void edit_render(void)
     case ED_TXANT:
         title = "TX ANT";
         if (!list_item(s_last.tx_ant_names, s_edit_idx, v, sizeof v)) snprintf(v, sizeof v, "--");
+        break;
+    case ED_CHSTEP:
+        /* FM and AM's channel step (GitHub #34): OFF, the digits' decades
+         * as in SSB; else the step, 5 kHz to 50. */
+        title = "FM/AM STEP";
+        if (!s_edit_idx) snprintf(v, sizeof v, "OFF");
+        else             snprintf(v, sizeof v, "%s", step_name(TUNE_CHAN_STEPS[s_edit_idx - 1]));
         break;
     case ED_RFGAIN:
         title = "RF GAIN";
@@ -2255,6 +2273,13 @@ static void edit_open(edit_t what, const ui_state_t *st)
         s_edit_idx = st->tx_ant;
         s_edit_n   = st->n_tx_ant;
         break;
+    case ED_CHSTEP:
+        /* OFF, then the steps: opened on the one chosen. */
+        s_edit_n   = 1 + TUNE_CHAN_N;
+        s_edit_idx = 0;
+        for (int i = 0; i < TUNE_CHAN_N; i++)
+            if (TUNE_CHAN_STEPS[i] == st->chan_step_hz) s_edit_idx = 1 + i;
+        break;
     case ED_MENU:
         s_edit_n = menu_build(st);
         /* Opened on MEM, the tuner's one item that does not transmit: TUNE
@@ -2467,6 +2492,11 @@ static void edit_fill(void)
         s_commit.have_tx_ant = s_edit_moved;
         s_commit.tx_ant      = (uint8_t)s_edit_idx;
         break;
+    case ED_CHSTEP:
+        /* Only when turned to: a tap straight through is no change. */
+        s_commit.have_chan_step = s_edit_moved;
+        s_commit.chan_step_hz   = s_edit_idx ? TUNE_CHAN_STEPS[s_edit_idx - 1] : 0;
+        break;
     default: break;      /* volume and mic gain are the knob's own */
     }
 }
@@ -2636,6 +2666,7 @@ static void edit_rotate_now(int32_t detents)
     case ED_RX:
     case ED_ANT:
     case ED_TXANT:
+    case ED_CHSTEP:
     case ED_MENU:
     case ED_CHOICE:
     case ED_TUNER:
@@ -7494,6 +7525,17 @@ static void tap(lv_point_t p, uint32_t held)
         return;
     }
 #endif
+#if NET_PROV_CHAN_STEP
+    /* The step's name, in FM or AM from 27 MHz: their channel step, chosen
+     * (GitHub #34). Elsewhere, and in other modes, it is no control. Where
+     * it sits: beside the volume on a receiver, at the left of RIT on a
+     * transceiver. */
+    if (p.y >= 208 && p.y < PTT_TOP && chan_zone(&s_last) &&
+        p.x <= ((RX_FACE || s_last.rx_only) ? CX : CX - 56)) {
+        edit_open(ED_CHSTEP, &s_last);
+        return;
+    }
+#endif
     /* step | volume, on a receiver */
     if ((RX_FACE || s_last.rx_only) && p.y >= 208 && p.y < PTT_TOP) {
         if (p.x > CX) edit_open(ED_VOL, &s_last);
@@ -9339,6 +9381,12 @@ RADIO_ONLY static const char *step_name(int32_t hz)
     case 10000000:   return "10 MHz";
     case 100000000:  return "100 MHz";
     case 1000000000: return "1 GHz";
+    /* The channel steps, in FM and AM from 27 MHz (vfo_tune.h, GitHub #34). */
+    case 5000:       return "5 kHz";
+    case 6250:       return "6.25 kHz";
+    case 12500:      return "12.5 kHz";
+    case 25000:      return "25 kHz";
+    case 50000:      return "50 kHz";
     }
     return "-";
 }
@@ -10169,6 +10217,23 @@ void ui_update(const ui_state_t *st)
         if (at < 0) s_step_req = dig_steps()[at = 0];
         s_active_dig = at;
     }
+#if NET_PROV_CHAN_STEP
+    /* A step the knob took by itself -- a channel's, in FM or AM from 27 MHz,
+     * and the one from before out of it (app_main.c, GitHub #34) --
+     * underlined at the digit of its decade: 12.5 kHz at the 10 kHz one. Only
+     * as it changes, so a tap's digit is never undone while its request is
+     * on its way. */
+    {
+        static int32_t seen;
+        if (st->step_hz != seen && st->step_hz > 0 && !mem) {
+            seen = st->step_hz;
+            int at = N_DIG - 1;
+            for (int i = 0; i < N_DIG; i++)
+                if (dig_steps()[i] <= st->step_hz) { at = i; break; }
+            s_active_dig = at;
+        }
+    }
+#endif
     int mhz = (int)(f / 1000000);
     int khz = (int)((f / 1000) % 1000);
     int hz  = (int)((f % 1000) / 10);

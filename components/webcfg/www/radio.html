@@ -270,6 +270,23 @@ const BANDS=[['160m',1840000],['80m',3700000],['60m',5355000],['40m',7100000],['
 const WIDTHS=[1800,2100,2400,2700,3000,3600];
 const STEPS=[[10,'10 Hz'],[100,'100 Hz'],[1000,'1 kHz'],[10000,'10 kHz'],[100000,'100 kHz']];
 let RADIO='icom',R=null,step=1000,touched={};
+/* The channel step (GitHub #34): a button beside the decades where one is set,
+   and chosen as the knob chooses it -- in FM or AM from 27 MHz, the step from
+   before back out of it. */
+const CHMODES=['am','sam','fm'];  /* vfo_tune.c tune_chan_mode's: analog FM and AM, not DV or WFM */
+let chShown=-1,chIn=false,chBack=1000;
+function stepsSync(){
+  const ch=R.chstep||0;
+  if(ch!==chShown){
+    if(chIn&&step===chShown)step=ch||chBack;
+    if(!ch)chIn=false;
+    chShown=ch;
+    btns($('steps'),ch?[...STEPS,[ch,(ch/1000)+' kHz']]:STEPS,s=>{step=s;mark($('steps'),step)});
+  }
+  const inz=!!ch&&R.freq>=27e6&&CHMODES.includes(String(R.mode||'').toLowerCase());
+  if(inz!==chIn){if(inz){chBack=step;step=ch}else if(step===ch)step=chBack;chIn=inz}
+  mark($('steps'),step);
+}
 const lsbSide=m=>['lsb','cwr','cwl','digl'].includes(m);
 
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),2600)}
@@ -302,6 +319,7 @@ function render(){
   const l=$('link');l.textContent=ready?'connected':rx+(R.why||R.link||'').toLowerCase();l.className='pill '+(ready?'up':'down');
   $('model').textContent=R.model||NAME[RADIO]||'Radio';
   $('freq').innerHTML=(ready?fmt(R.freq):'--.---.---')+'<small>MHz</small>';
+  stepsSync();
   $('modetag').textContent=ML[R.mode]||(R.mode||'--').toUpperCase();
   $('filtag').textContent=R.filter?('FIL'+R.filter):((R.hi-R.lo)>0?(R.hi-R.lo)+' Hz':'--');
   $('rittag').hidden=!R.rit;$('rittag').textContent='RIT '+(R.rit>0?'+':'')+R.rit;
