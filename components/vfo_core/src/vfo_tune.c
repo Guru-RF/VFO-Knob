@@ -199,8 +199,12 @@ int32_t tune_chan_follow(tune_chan_t *c, const char *mode, int64_t f_hz,
     return back != step_now ? back : 0;
 }
 
-int32_t tune_chan_tap(const tune_chan_t *c, int32_t digit_hz)
+int32_t tune_chan_tap(tune_chan_t *c, int32_t digit_hz, bool tapped)
 {
-    if (c && c->in && digit_hz == tune_chan_decade(c->chan_hz)) return c->chan_hz;
+    if (c && c->in) {
+        if (!tapped) return 0;
+        c->in      = false;
+        c->chan_hz = 0;
+    }
     return digit_hz;
 }

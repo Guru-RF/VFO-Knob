@@ -80,9 +80,10 @@ int64_t tune_apply(tune_t *t, int32_t detents, uint8_t accel_mult,
  * 6.25, 12.5, 25 or 50 kHz. Off until chosen -- a
  * tap on the step's name on the Icom firmware's face, or its configuration
  * page. Entering FM or AM up there, or crossing 27 MHz in it, the knob takes
- * the channel step; a tap on a digit is its decade for a while, and the digit
- * the channel step sits under (10 kHz for 12.5) gives the channel step back;
- * leaving, the step comes back as it was. */
+ * the channel step; leaving, the step comes back as it was. A tap on a digit
+ * up there is that digit's step -- the one under 12.5 kHz's name too -- and
+ * turns the setting Off, so the one used before is one choice in the list
+ * away (the IC-9700 reporter's first way). Elsewhere a tap leaves it be. */
 #define TUNE_CHAN_FROM_HZ 27000000
 
 /* The steps it may be, in Hz: TUNE_CHAN_N of them, ascending. */
@@ -110,8 +111,12 @@ typedef struct {
 int32_t tune_chan_follow(tune_chan_t *c, const char *mode, int64_t f_hz,
                          int32_t setting_hz, int32_t step_now);
 
-/* A tap on a digit whose decade is digit_hz: the step it gives. In the zone
- * the digit the channel step is shown under gives the channel step. */
-int32_t tune_chan_tap(const tune_chan_t *c, int32_t digit_hz);
+/* A step the face asks for, digit_hz (ui_take_step_request): tapped on a
+ * digit, or the face's own as the digits move over across 1 GHz. The step to
+ * take, or 0 for none. A tap's is that digit's decade, always; in the zone it
+ * leaves it too (c->in false), nothing from before put back over it, and the
+ * caller turns the setting Off. The face's own, in the zone: none -- the
+ * channel step's digit is there either side of 1 GHz. */
+int32_t tune_chan_tap(tune_chan_t *c, int32_t digit_hz, bool tapped);
 
 #endif /* VFO_TUNE_H */

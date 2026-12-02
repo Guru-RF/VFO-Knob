@@ -227,6 +227,10 @@ void ui_update(const ui_state_t *st);
 /* Step chosen by tapping a frequency digit. Returns 0 if nothing changed. */
 int32_t ui_take_step_request(void);
 
+/* Whether the request ui_take_step_request() last returned was a tap on a
+ * digit -- not the face's own, as the digits move over across 1 GHz. */
+bool ui_step_request_tapped(void);
+
 /* A tap landed on the PTT pill. Consumed by the caller. */
 bool ui_take_ptt_tap(void);
 

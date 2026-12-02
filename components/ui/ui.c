@@ -1520,6 +1520,7 @@ static const char *const *modes(int *n)
 static int   s_dig_x[N_DIG];
 static int   s_active_dig = 5;
 static int32_t s_step_req;
+static bool    s_step_tap, s_step_took_tap;  /* a digit's tap, not the face's own */
 
 /* The digits' places: MMM.kkk.hh -- or, from 1 GHz up, MMMM.kkk.h, the
  * separators one digit along -- or, from 10 GHz, the same with "10" in a
@@ -7498,6 +7499,7 @@ static void tap(lv_point_t p, uint32_t held)
         if (mem || REFLECTOR_FACE) return;
         s_active_dig = nearest_digit(p.x);
         s_step_req   = dig_steps()[s_active_dig];
+        s_step_tap   = true;
         return;
     }
     /* A receiver's slab: all the spots and voices, on the dial. */
@@ -10209,12 +10211,12 @@ void ui_update(const ui_state_t *st)
     if (lay != s_lay && !mem) {
         int step = dig_steps()[s_active_dig];
         dig_place(lay);
-        if (lay && step < 100) s_step_req = step = 100;
+        if (lay && step < 100) { s_step_req = step = 100; s_step_tap = false; }
         int at = -1;
         for (int i = N_DIG - 1; i >= 0; i--)
             if (dig_steps()[i] == step) { at = i; break; }
         /* 1 GHz, back under it: the 100 MHz digit, the biggest there. */
-        if (at < 0) s_step_req = dig_steps()[at = 0];
+        if (at < 0) { s_step_req = dig_steps()[at = 0]; s_step_tap = false; }
         s_active_dig = at;
     }
 #if NET_PROV_CHAN_STEP
@@ -11065,7 +11067,14 @@ esp_err_t ui_screenshot(void)
     return ESP_OK;
 }
 
-int32_t ui_take_step_request(void) { int32_t v = s_step_req; s_step_req = 0; return v; }
+int32_t ui_take_step_request(void)
+{
+    int32_t v = s_step_req;
+    s_step_req = 0;
+    s_step_took_tap = v && s_step_tap;
+    return v;
+}
+bool ui_step_request_tapped(void) { return s_step_took_tap; }
 bool    ui_take_ptt_tap(void)      { bool v = s_ptt_tap;     s_ptt_tap  = false; return v; }
 int8_t  ui_take_ptt_hold(void)     { return atomic_exchange(&s_ptt_hold_req, 0); }
 bool    ui_take_slab_hold(void)    { bool v = s_slab_hold;   s_slab_hold = false; return v; }
