@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-icom",
-  "version": "1.34.0",
-  "file": "vfo-knob-icom-1.34.0.bin",
-  "sha256": "a80d3a20589e6e55a4af37bba9e9fecfde7043df65c9eb6afaf79c45a88b842d",
+  "version": "1.34.1",
+  "file": "vfo-knob-icom-1.34.1.bin",
+  "sha256": "0386d96f6596cb20f370c8d0fe9ba11a8790beaadf06527c623071cf92c18d37",
   "size": 2363392
 }
