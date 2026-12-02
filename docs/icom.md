@@ -129,13 +129,21 @@ restarts.
 ![A tap on the step, in FM on 2 m: its channel steps](icom/34-channel-pick.svg)
 
 With 12.5 kHz the knob lands on the channels (145.525, 145.537.50, 145.550),
-and the step reads 12.5 kHz under the 10 kHz digit. A tap on another digit
-tunes by that digit's step for a while, and a tap on the digit the channel
-step sits under brings it back: the 10 kHz digit for 12.5 kHz, the 1 kHz digit
-for 6.25 kHz. In another mode, or below 27 MHz, the step goes back to the one
-you had before, and a tap on the step's name does nothing there.
+and the step reads 12.5 kHz under the 10 kHz digit. In another mode, or below
+27 MHz, the step goes back to the one you had before, and a tap on the step's
+name does nothing there; back in FM or AM up there, the channel step comes
+back.
 
 ![FM on 2 m: a channel's step, 12.5 kHz](icom/34-channel-step.svg)
+
+A tap on a digit in FM or AM from 27 MHz tunes by that digit's step, the
+digit under the channel step's name too (10 kHz under 12.5 kHz, 1 kHz under
+6.25 kHz), and turns the channel step **OFF**. To have it again, tap the
+step's name and choose it: the list opens on **OFF**. A tap on a digit in
+another mode, or below 27 MHz, changes the step alone and keeps your channel
+step for FM and AM.
+
+![A tap on the 10 kHz digit: 10 kHz, the channel step OFF](icom/34-channel-digit.svg)
 
 ## Changing a setting
 

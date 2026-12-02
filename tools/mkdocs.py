@@ -905,6 +905,11 @@ def icom_pictures():
     out["34-channel-step"] = knob("icom-34", "FM on 2 m: a channel's step, 12.5 kHz",
                                   face("icom", digits="145537" "50", active=4, step="12.5 kHz", **fm2),
                                   turn(), "12.5 kHz a detent  \u00b7  145.525, 145.537.50, 145.550")
+    # ...and a tap on a digit there: that digit's step, the channel step OFF
+    # (vfo_tune.c tune_chan_tap, app_main.c; the IC-9700 reporter's way).
+    out["34-channel-digit"] = knob("icom-34d", "FM on 2 m: a tap on the 10 kHz digit",
+                                   face("icom", digits="145537" "50", active=4, step="10 kHz", **fm2),
+                                   tap(194, 176), "10 kHz a detent  \u00b7  the channel step OFF  \u00b7  tap the step: OFF")
     # The icombt firmware: an IC-705 over Bluetooth, found in its Pairing
     # Reception (main/app_main.c's FIND RADIO); its VOLUME is the radio's AF
     # gain (app_main's levels, icom_client's radio_set_af_gain).

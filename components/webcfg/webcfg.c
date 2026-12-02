@@ -314,6 +314,13 @@ static esp_err_t status_get(httpd_req_t *r)
         kv_where_word(ks.where), kwhy, kheld, (unsigned)ks.pending, (unsigned)ks.nvs_free,
         ks.nvs_full ? "true" : "false", ks.can_prepare ? "true" : "false", ks.can_again ? "true" : "false");
     if (n < 0 || n >= (int)sizeof buf) return httpd_resp_send_500(r);
+#if NET_PROV_CHAN_STEP
+    /* FM and AM's channel step as the knob has it now (GitHub #34): a digit
+     * tapped on it turns it Off, and the page's field follows. */
+    n--;                                                /* over the '}' */
+    const int m = snprintf(buf + n, sizeof buf - n, ",\"chstep\":%ld}", (long)net_prov_chan_step());
+    if (m < 0 || m >= (int)sizeof buf - n) return httpd_resp_send_500(r);
+#endif
     return send_json(r, buf);
 }
 

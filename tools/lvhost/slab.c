@@ -54,6 +54,7 @@
 #include "hal_touch.h"
 #include "panel.h"
 #include "ui.h"
+#include "vfo_tune.h"
 #if VFO_RADIO_CLOCK
 #include "clockface.h"
 #endif
@@ -2283,6 +2284,61 @@ static void icombt_chan(const char *dir)
 
 static void runs(const char *dir) { icombt_chan(dir); }
 #else  /* the network Icom's */
+/* app_main.c's ui_task, as far as the channel step goes (GitHub #34): the
+ * face's step request through vfo_tune.c tune_chan_tap -- Off to the card
+ * (net_prov_save_chan_step(0)) where a tap left the zone -- the face's
+ * chosen setting kept, and the radio's status through tune_chan_follow. The
+ * step and the setting go back to the face as ui_state_t's. */
+static tune_chan_t k_chan;
+static int32_t     k_set;                  /* net_prov_chan_step(), on the card */
+
+static void knob_pass(void)
+{
+    ui_commit_t kc;
+    int32_t req = ui_take_step_request();
+    if (req) {
+        const bool was = k_chan.in;
+        req = tune_chan_tap(&k_chan, req, ui_step_request_tapped());
+        if (was && !k_chan.in) k_set = 0;
+        if (req) st.step_hz = req;
+    }
+    if (commit(&kc) && kc.have_chan_step) k_set = kc.chan_step_hz;
+    const int32_t to = tune_chan_follow(&k_chan, st.mode, st.freq_hz, k_set, st.step_hz);
+    if (to) st.step_hz = to;
+    st.chan_step_hz = k_set;
+    run(60);
+}
+
+static void knob_tap(int x)     { tap_at(x, 176, 60); knob_pass(); knob_pass(); }
+static void knob_at(const char *mode, int64_t f) { st.mode = mode; st.freq_hz = f; knob_pass(); knob_pass(); }
+
+/* The step's list, opened with a tap on its name and turned until it shows
+ * `want`; a tap on the panel sets it. Whether it opened on OFF. */
+static const char *step_label(int32_t hz)
+{
+    switch (hz) {
+    case 5000:  return "5 kHz";
+    case 6250:  return "6.25 kHz";
+    case 12500: return "12.5 kHz";
+    case 25000: return "25 kHz";
+    default:    return "50 kHz";
+    }
+}
+
+static bool knob_pick(const char *want)
+{
+    tap_at(STEP_NAME_X, 228, 60);
+    /* OFF: the list's value, and no step's name about (the face's own
+     * P.AMP reads OFF too) -- a digit's decade the step under it. */
+    bool off = ui_edit_active() && shown("FM/AM STEP") && shown("OFF");
+    for (int i = 0; i < TUNE_CHAN_N; i++) off = off && !shown(step_label(TUNE_CHAN_STEPS[i]));
+    if (!shown(want)) { ui_edit_rotate(-6); run(30); }   /* from OFF, up */
+    for (int i = 0; i < 6 && !shown(want); i++) { ui_edit_rotate(1); run(30); }
+    tap_at(PANEL_X, PANEL_Y, 80); run(20);
+    knob_pass(); knob_pass();
+    return off;
+}
+
 static void runs(const char *dir)
 {
     ui_commit_t c;
@@ -2518,16 +2574,151 @@ static void runs(const char *dir)
         tap_at(OUTSIDE_X, OUTSIDE_Y, 80); settle(); quiet();
         st.freq_hz = 145537500; st.step_hz = 12500; run(60);
         (void)ui_take_step_request(); quiet();
-        /* A tap on a digit asks for its decade; app_main.c makes the 10 kHz
-         * digit's the channel step (vfo_tune.c tune_chan_tap). */
-        tap_at(X0[5], 176, 60);
-        CHECK(ui_take_step_request() == 1000);
-        st.step_hz = 1000; run(60);
-        CHECK(underline_x() == X0[5] && shown("1 kHz"));
-        tap_at(X0[4], 176, 60);
-        CHECK(ui_take_step_request() == 10000);
-        st.step_hz = 12500; run(60);
-        CHECK(underline_x() == X0[4] && shown("12.5 kHz"));
+
+        /* The IC-9700 reporter's (2 m, 70 cm, 23 cm): a digit tapped in FM
+         * or AM from 27 MHz is that digit's step -- the one under 12.5 kHz's
+         * name too -- and the channel step Off, so the one used before is
+         * one choice in the list away. Through app_main.c's path (knob_pass):
+         * vfo_tune.c's tune_chan_tap and tune_chan_follow. */
+        where = "IC-9700 (#34): the digit under 12.5 kHz, tapped: 10 kHz, Off";
+        memset(&k_chan, 0, sizeof k_chan);
+        k_set = 12500; st.step_hz = 1000;
+        knob_at("fm", 145537500);
+        CHECK(st.step_hz == 12500 && shown("12.5 kHz") && underline_x() == X0[4]);
+        knob_tap(X0[4]);
+        CHECK(st.step_hz == 10000 && shown("10 kHz") && !shown("12.5 kHz"));
+        CHECK(underline_x() == X0[4] && k_set == 0 && st.chan_step_hz == 0);
+        picture(dir, "icom-step-channel-digit");
+        where = "IC-9700 (#34): ...the same digit again: the same, still Off";
+        knob_tap(X0[4]);
+        CHECK(st.step_hz == 10000 && k_set == 0 && underline_x() == X0[4]);
+        where = "IC-9700 (#34): ...12.5 kHz chosen again: the list on OFF, and taken at once";
+        CHECK(knob_pick("12.5 kHz"));
+        CHECK(k_set == 12500 && st.step_hz == 12500 && shown("12.5 kHz") && underline_x() == X0[4]);
+        where = "IC-9700 (#34): another digit, 1 kHz: 1 kHz, Off; 12.5 kHz again in one choice";
+        knob_tap(X0[5]);
+        CHECK(st.step_hz == 1000 && shown("1 kHz") && underline_x() == X0[5] && k_set == 0);
+        CHECK(knob_pick("12.5 kHz"));
+        CHECK(k_set == 12500 && st.step_hz == 12500 && underline_x() == X0[4]);
+        where = "IC-9700 (#34): 6.25 kHz, under the 1 kHz digit: that digit, 1 kHz";
+        CHECK(!knob_pick("6.25 kHz"));                  /* on 12.5: not OFF */
+        knob_at("fm", 145506250);
+        CHECK(k_set == 6250 && st.step_hz == 6250 && shown("6.25 kHz") && underline_x() == X0[5]);
+        knob_tap(X0[5]);
+        CHECK(st.step_hz == 1000 && shown("1 kHz") && !shown("6.25 kHz") && k_set == 0);
+        CHECK(knob_pick("6.25 kHz"));
+        CHECK(k_set == 6250 && st.step_hz == 6250);
+        where = "IC-9700 (#34): AM on 70 cm, 25 kHz: the 100 kHz digit, 100 kHz";
+        CHECK(!knob_pick("25 kHz"));                    /* on 6.25 */
+        knob_at("am", 433025000);
+        CHECK(st.step_hz == 25000 && shown("25 kHz"));
+        knob_tap(X0[3]);
+        CHECK(st.step_hz == 100000 && shown("100 kHz") && k_set == 0);
+
+        /* A digit, then SSB, then FM: Off, the digit's step all the way. */
+        where = "IC-9700 (#34): Off by a digit, then SSB and FM: the digit's step stays";
+        knob_at("fm", 145500000);
+        CHECK(knob_pick("12.5 kHz") && st.step_hz == 12500);
+        knob_tap(X0[5]);
+        CHECK(st.step_hz == 1000 && k_set == 0);
+        knob_at("usb", 144300000);
+        CHECK(st.step_hz == 1000 && shown("1 kHz") && k_set == 0);
+        knob_at("fm", 145500000);
+        CHECK(st.step_hz == 1000 && shown("1 kHz") && k_set == 0);
+        /* ...and a digit tapped in SSB, the setting on: it stays on. */
+        where = "IC-9700 (#34): a digit in SSB keeps the setting; FM takes it, SSB gives the digit back";
+        CHECK(knob_pick("12.5 kHz") && st.step_hz == 12500);
+        knob_at("usb", 144300000);
+        CHECK(st.step_hz == 1000);                     /* the step from before */
+        knob_tap(X0[6]);
+        CHECK(st.step_hz == 100 && shown("100 Hz") && k_set == 12500);
+        knob_at("fm", 145500000);
+        CHECK(st.step_hz == 12500 && shown("12.5 kHz") && k_set == 12500);
+        knob_at("usb", 144300000);
+        CHECK(st.step_hz == 100 && underline_x() == X0[6] && k_set == 12500);
+        /* ...nor FM under 27 MHz, DV or WFM: the digit, the setting kept. */
+        where = "IC-9700 (#34): under 27 MHz, in DV and WFM: a digit, the setting kept";
+        static const struct { const char *mode; int64_t f; } KEEP[] = {
+            { "fm", 26965000 }, { "dv", 145375000 }, { "wfm", 145375000 }, { "DV", 433450000 },
+        };
+        for (size_t i = 0; i < sizeof KEEP / sizeof *KEEP; i++) {
+            knob_at(KEEP[i].mode, KEEP[i].f);
+            knob_tap(X0[4]);
+            CHECK(st.step_hz == 10000 && k_set == 12500 && !ui_edit_active());
+            knob_tap(X0[5]);
+            CHECK(st.step_hz == 1000 && k_set == 12500);
+            printf("  %s %.3f MHz: a digit's decade, the setting kept\n", KEEP[i].mode, (double)KEEP[i].f / 1e6);
+        }
+        /* ...nor with no link: no tap at all, the setting kept. */
+        where = "IC-9700 (#34): no link, a digit: nothing; the link back, the channel step";
+        knob_at("fm", 145500000);
+        CHECK(st.step_hz == 12500);
+        st.link_ok = false; st.warn = "NO LINK"; knob_pass();
+        knob_tap(X0[5]);
+        CHECK(st.step_hz == 12500 && k_set == 12500);
+        st.link_ok = true; st.warn = NULL; knob_pass(); knob_pass();
+        CHECK(st.step_hz == 12500 && shown("12.5 kHz"));
+
+        /* 23 cm: the digits moved over; a digit's step as there, 100 Hz the
+         * least. The 1 GHz layout's digits, as ui.c dig_place(1) lays them. */
+        where = "IC-9700 (#34): 23 cm, 25 kHz: a digit, its step, Off; no 10 Hz";
+        CHECK(!knob_pick("25 kHz"));                    /* on 12.5 */
+        knob_at("fm", 1296525000);
+        CHECK(st.step_hz == 25000 && shown("25 kHz") && k_set == 25000);
+        CHECK(ui_take_step_request() == 0);
+        {
+            int x10k = -1, x100 = -1;
+            for (int x = 40; x <= 320; x += 2) {       /* where 10 kHz and 100 Hz sit up there */
+                tap_at(x, 176, 40);
+                const int32_t r = ui_take_step_request();
+                if (r == 10000 && x10k < 0) x10k = x;
+                if (r == 100 && x100 < 0) x100 = x;
+            }
+            CHECK(x10k > 0 && x100 > 0);
+            /* the probing's requests were thrown away: as the face had it */
+            st.step_hz = 25000; run(60);
+            knob_tap(x10k + 4);
+            CHECK(st.step_hz == 10000 && shown("10 kHz") && k_set == 0);
+            knob_tap(x100 + 4);
+            CHECK(st.step_hz == 100 && shown("100 Hz") && k_set == 0);
+            printf("  23 cm: 10 kHz at x %d, 100 Hz at x %d\n", x10k, x100);
+        }
+        knob_at("fm", 145500000);                      /* back under 1 GHz */
+        CHECK(st.step_hz == 100 && k_set == 0);
+        /* 2 m SSB on its 10 Hz digit, the setting 25 kHz, then 23 cm FM at
+         * once: the face's own 100 Hz, as the digits move over, is no tap --
+         * the setting kept, and the channel step taken. */
+        where = "IC-9700 (#34): from 10 Hz in SSB into 23 cm FM: the channel step, not Off";
+        CHECK(knob_pick("25 kHz") && k_set == 25000);
+        knob_at("usb", 144300000);
+        knob_tap(X0[7]);
+        CHECK(st.step_hz == 10 && shown("10 Hz") && k_set == 25000);
+        knob_at("fm", 1296525000);
+        CHECK(st.step_hz == 25000 && shown("25 kHz") && k_set == 25000);
+        knob_at("usb", 1296525000);                    /* no 10 Hz up there */
+        CHECK(st.step_hz == 100 && k_set == 25000);
+        knob_at("usb", 144300000);
+        CHECK(k_set == 25000 && !ui_take_step_request());
+        k_set = 0; knob_at("fm", 145500000);
+
+        /* The setting on the card, through a restart: Off as a digit left
+         * it; 12.5 kHz as the list left it, kept out of the zone. */
+        where = "IC-9700 (#34): through a restart, the card's setting";
+        memset(&k_chan, 0, sizeof k_chan); st.step_hz = 1000;
+        knob_at("fm", 145500000);
+        CHECK(st.step_hz == 1000 && k_set == 0);
+        CHECK(knob_pick("12.5 kHz") && st.step_hz == 12500);
+        knob_at("usb", 144300000);
+        memset(&k_chan, 0, sizeof k_chan); st.step_hz = 1000;   /* restarted, in SSB */
+        knob_at("usb", 144300000);
+        CHECK(st.step_hz == 1000 && k_set == 12500);
+        knob_at("fm", 145500000);
+        CHECK(st.step_hz == 12500 && shown("12.5 kHz"));
+        /* As the rest of this slab had it: 12.5 kHz, the setting the face's. */
+        knob_at("fm", 145537500);
+        k_set = 12500; st.chan_step_hz = 12500; st.step_hz = 12500;
+        memset(&k_chan, 0, sizeof k_chan); run(60);
+        (void)ui_take_step_request(); quiet();
         /* 23 cm: the digits move over, the channel step stays. */
         where = "IC-9700 (#34): a channel step over 1 GHz";
         st.freq_hz = 1296525000; st.step_hz = 25000; run(60);

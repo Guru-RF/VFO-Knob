@@ -1366,10 +1366,20 @@ static void ui_task(void *arg)
             if (ui_take_note(line, sizeof line)) ESP_LOGI("ui", "%s", line);
         }
         int32_t req = ui_take_step_request();
-        if (req) {
 #if NET_PROV_CHAN_STEP
-            req = tune_chan_tap(&s_chan, req);
+        if (req) {
+            /* A digit tapped in FM or AM from 27 MHz: its own step, and the
+             * channel step Off on the card (GitHub #34); elsewhere the setting
+             * stays. The face's own request there, none (vfo_tune.h). */
+            const bool was = s_chan.in;
+            req = tune_chan_tap(&s_chan, req, ui_step_request_tapped());
+            if (was && !s_chan.in) {
+                ESP_LOGI(TAG, "FM/AM channel step -> off, a digit tapped");
+                net_prov_save_chan_step(0);
+            }
+        }
 #endif
+        if (req) {
             atomic_store(&s_step_hz, req);
             radio_set_step(req);
             ESP_LOGI(TAG, "step -> %ld Hz", (long)req);

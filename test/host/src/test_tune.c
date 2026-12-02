@@ -276,19 +276,32 @@ static void test_chan_rule(void)
     CHECK_EQ(tune_chan_follow(&c, "fm", 144300000, 12500, 100), 12500);
     CHECK_EQ(tune_chan_follow(&c, "usb", 144300000, 12500, 12500), 100);
 
-    /* A tap in the zone: its decade, and the 10 kHz digit the channel step. */
+    /* A tap in the zone: its decade, every digit's -- the 10 kHz one under
+     * 12.5 kHz's name too -- and the zone left, for the caller to turn the
+     * setting Off (GitHub #34, the IC-9700 reporter's first way). */
     CHECK_EQ(tune_chan_follow(&c, "fm", 145500000, 12500, 100), 12500);
-    CHECK_EQ(tune_chan_tap(&c, 1000), 1000);
-    CHECK_EQ(tune_chan_tap(&c, 100000), 100000);
-    CHECK_EQ(tune_chan_tap(&c, 10000), 12500);
-    /* ...a tapped step stays while the zone does, and after it. */
-    CHECK_EQ(tune_chan_follow(&c, "fm", 145501000, 12500, 1000), 0);
-    CHECK_EQ(tune_chan_follow(&c, "usb", 145501000, 12500, 1000), 0);
-    CHECK_EQ(tune_chan_tap(&c, 10000), 10000);         /* out of it: a decade */
+    CHECK_EQ(tune_chan_tap(&c, 10000, true), 10000);
+    CHECK(!c.in);
+    CHECK_EQ(tune_chan_tap(&c, 1000, true), 1000);           /* out of it: a decade */
+    CHECK_EQ(tune_chan_tap(&c, 100000, true), 100000);
+    /* The face's own request (across 1 GHz): none in the zone, nothing left;
+     * out of it, its step. */
+    tune_chan_t a = {0};
+    CHECK_EQ(tune_chan_follow(&a, "fm", 1296500000, 25000, 10), 25000);
+    CHECK_EQ(tune_chan_tap(&a, 100, false), 0);
+    CHECK(a.in);
+    CHECK_EQ(tune_chan_follow(&a, "fm", 1296500000, 25000, 25000), 0);
+    CHECK_EQ(tune_chan_follow(&a, "usb", 1296500000, 25000, 25000), 100);
+    CHECK_EQ(tune_chan_tap(&a, 100000000, false), 100000000);
+    /* ...Off, as the caller made it: the tapped step stays, in the zone
+     * and after it -- nothing from before put back over it. */
+    CHECK_EQ(tune_chan_follow(&c, "fm", 145501000, 0, 100000), 0);
+    CHECK_EQ(tune_chan_follow(&c, "usb", 145501000, 0, 100000), 0);
+    CHECK_EQ(tune_chan_follow(&c, "fm", 145501000, 0, 100000), 0);
 
     /* Another mode in the zone, or another setting: the channel step again. */
     CHECK_EQ(tune_chan_follow(&c, "fm", 145500000, 12500, 1000), 12500);
-    CHECK_EQ(tune_chan_follow(&c, "fm", 145500000, 12500, 1000), 0);   /* a tap's 1 kHz */
+    CHECK_EQ(tune_chan_follow(&c, "fm", 145500000, 12500, 1000), 0);   /* as it was */
     CHECK_EQ(tune_chan_follow(&c, "am", 145500000, 12500, 1000), 12500);
     CHECK_EQ(tune_chan_follow(&c, "am", 145500000, 25000, 12500), 25000);
     /* Turned off on the page while in it: back as it was before the zone. */
@@ -299,7 +312,7 @@ static void test_chan_rule(void)
     tune_chan_t d = {0};
     CHECK_EQ(tune_chan_follow(&d, "dv", 145375000, 12500, 1000), 0);
     CHECK(!d.in);
-    CHECK_EQ(tune_chan_tap(&d, 10000), 10000);         /* a decade, as in SSB */
+    CHECK_EQ(tune_chan_tap(&d, 10000, true), 10000);         /* a decade, as in SSB */
     CHECK_EQ(tune_chan_follow(&d, "fm", 145375000, 12500, 1000), 12500);
     CHECK_EQ(tune_chan_follow(&d, "dv", 145375000, 12500, 12500), 1000);
     CHECK(!d.in);
@@ -309,6 +322,118 @@ static void test_chan_rule(void)
     tune_chan_t g = {0};
     CHECK_EQ(tune_chan_follow(&g, "fm", 1296500000, 25000, 10), 25000);
     CHECK_EQ(tune_chan_follow(&g, "usb", 1296500000, 25000, 25000), 100);
+}
+
+/* app_main.c's ui_task, as far as the channel step goes: a digit's tap
+ * (ui_take_step_request) through tune_chan_tap, Off to the card where it left
+ * the zone (net_prov_save_chan_step(0)); the radio's status through
+ * tune_chan_follow with the card's setting. */
+typedef struct { tune_chan_t c; int32_t set, step; } knob_t;
+
+static void k_tap(knob_t *k, int32_t digit_hz)
+{
+    const bool was = k->c.in;
+    k->step = tune_chan_tap(&k->c, digit_hz, true);
+    if (was && !k->c.in) k->set = 0;
+}
+
+static void k_status(knob_t *k, const char *mode, int64_t f_hz)
+{
+    const int32_t to = tune_chan_follow(&k->c, mode, f_hz, k->set, k->step);
+    if (to) k->step = to;
+}
+
+static void test_chan_digit(void)
+{
+    /* GitHub #34, the IC-9700 reporter (2 m, 70 cm, 23 cm): a digit tapped
+     * in FM or AM from 27 MHz is that digit's step, and the channel step
+     * Off -- so the one used before is one choice away in the list. */
+    CASE("a digit tapped in the zone: its own decade, the channel step Off");
+    knob_t k = { .set = 12500, .step = 1000 };
+    k_status(&k, "fm", 145537500);
+    CHECK_EQ(k.step, 12500);
+    /* The digit under 12.5 kHz's name, 10 kHz: 10 kHz, not 12.5. */
+    k_tap(&k, 10000);
+    CHECK_EQ(k.step, 10000);
+    CHECK_EQ(k.set, 0);
+    k_status(&k, "fm", 145537500);
+    CHECK_EQ(k.step, 10000);                           /* not put back */
+    k_status(&k, "usb", 145537500);
+    CHECK_EQ(k.step, 10000);                           /* nor leaving */
+    k_status(&k, "fm", 145537500);
+    CHECK_EQ(k.step, 10000);                           /* nor coming back */
+    CHECK_EQ(k.set, 0);
+    /* The same one chosen again, from Off: taken at once. */
+    k.set = 12500;
+    k_status(&k, "fm", 145537500);
+    CHECK_EQ(k.step, 12500);
+    /* Another digit: 1 kHz. Tapped again: the same, still Off. */
+    k_tap(&k, 1000);
+    CHECK_EQ(k.step, 1000);
+    CHECK_EQ(k.set, 0);
+    k_tap(&k, 1000);
+    CHECK_EQ(k.step, 1000);
+    CHECK_EQ(k.set, 0);
+    /* 6.25 kHz, named under the 1 kHz digit: that digit gives 1 kHz. */
+    k.set = 6250;
+    k_status(&k, "fm", 145506250);
+    CHECK_EQ(k.step, 6250);
+    k_tap(&k, 1000);
+    CHECK_EQ(k.step, 1000);
+    CHECK_EQ(k.set, 0);
+    /* AM on 70 cm, 25 kHz: the 100 kHz digit gives 100 kHz. */
+    k.set = 25000;
+    k_status(&k, "am", 433025000);
+    CHECK_EQ(k.step, 25000);
+    k_tap(&k, 100000);
+    CHECK_EQ(k.step, 100000);
+    CHECK_EQ(k.set, 0);
+
+    CASE("a digit tapped out of the zone: its decade, the setting kept");
+    knob_t o = { .set = 12500, .step = 1000 };
+    k_status(&o, "usb", 144300000);
+    k_tap(&o, 100);                                    /* SSB: 100 Hz */
+    CHECK_EQ(o.step, 100);
+    CHECK_EQ(o.set, 12500);
+    k_status(&o, "fm", 145500000);                     /* FM: the channel step */
+    CHECK_EQ(o.step, 12500);
+    k_status(&o, "usb", 144300000);                    /* SSB: 100 Hz again */
+    CHECK_EQ(o.step, 100);
+    k_status(&o, "fm", 26965000);                      /* FM under 27 MHz */
+    k_tap(&o, 1000);
+    CHECK_EQ(o.step, 1000);
+    CHECK_EQ(o.set, 12500);
+    k_status(&o, "dv", 145375000);                     /* DV on 2 m */
+    k_tap(&o, 10000);
+    CHECK_EQ(o.step, 10000);
+    CHECK_EQ(o.set, 12500);
+    k_status(&o, "wfm", 145375000);
+    k_tap(&o, 1000);
+    CHECK_EQ(o.set, 12500);
+    k_status(&o, "fm", 145375000);                     /* back: the channel step */
+    CHECK_EQ(o.step, 12500);
+
+    CASE("23 cm: a digit's decade, its 100 Hz the least");
+    knob_t g = { .set = 25000, .step = 1000 };
+    k_status(&g, "fm", 1296525000);
+    CHECK_EQ(g.step, 25000);
+    k_tap(&g, 10000);
+    CHECK_EQ(g.step, 10000);
+    CHECK_EQ(g.set, 0);
+    k_tap(&g, 100);
+    CHECK_EQ(g.step, 100);
+    k_status(&g, "usb", 1296525000);
+    CHECK_EQ(g.step, 100);
+    k_status(&g, "fm", 1296525000);
+    CHECK_EQ(g.step, 100);
+
+    CASE("the card's setting, through a restart");
+    knob_t r0 = { .set = k.set, .step = 1000 };        /* Off, as a tap left it */
+    k_status(&r0, "fm", 145500000);
+    CHECK_EQ(r0.step, 1000);
+    knob_t r1 = { .set = o.set, .step = 1000 };        /* 12.5, kept out of the zone */
+    k_status(&r1, "fm", 145500000);
+    CHECK_EQ(r1.step, 12500);
 }
 
 T_MAIN({
@@ -322,4 +447,5 @@ T_MAIN({
     test_chan_grid();
     test_chan_each();
     test_chan_rule();
+    test_chan_digit();
 })

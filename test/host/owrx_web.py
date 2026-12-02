@@ -511,11 +511,58 @@ def chan_step(k, b):
     st, c = k.api("/api/config")
     check("chstep" not in c, f"chstep=12500 ignored off the network Icom: {c.get('chstep')!r}")
     check("chstep" not in k.radio(), "no chstep in /api/radio off the network Icom")
+    st, s = k.api("/api/status")
+    check(st == 200 and "chstep" not in s, "no chstep in /api/status off the network Icom")
     check(b.js("$('chsteprow').hidden&&$('chstepnote').hidden"), "a receiver's page: no channel step row")
     for radio, chstep, want in (("icom", 12500, "false,false,12500"), ("icombt", None, "true,true,0"),
                                 ("icombt", 12500, "true,true,12500"), ("multiflex", None, "true,true,0")):
         got = b.js(CHSTEP_AS % (json.dumps(radio), json.dumps(chstep), json.dumps(chstep)))
         check(got == want, f"{radio} with chstep {chstep}: hidden,note,value {got!r}, want {want!r}")
+    check(b.go("/config", "typeof RIGS!=='undefined'&&RIGS&&RIGS.length===1"), "the page read again, as itself")
+    check(b.js("$('chsteprow').hidden"), "...its row hidden again")
+
+
+# The page as the network Icom's (GitHub #34): /api/config with its channel
+# step, /api/status with the knob's as it is now (STAT, null for none), and
+# every write caught here and answered "ok", never sent. Each step's value in
+# the field, and each save's chstep ('-' for none sent), comma-separated.
+CHSTEP_LIVE = """(async()=>{const of=window.fetch;let STAT=null,sent=[];
+  const as=j=>new Response(JSON.stringify(j),{status:200,headers:{'Content-Type':'application/json'}});
+  window.fetch=async(u,o)=>{u=String(u);
+    if(o&&o.method&&o.method!=='GET'){sent.push([u,String(o.body||'')]);return as({})}
+    const r=await of(u,o);
+    if(u.startsWith('/api/config')){const j=await r.json();j.radio='icom';j.chstep=STAT===null?12500:STAT;return as(j)}
+    if(u.startsWith('/api/status')&&STAT!==null){const j=await r.json();j.chstep=STAT;return as(j)}
+    return r};
+  const out=[],nap=()=>new Promise(z=>setTimeout(z,300)),
+    saved=async()=>{sent=[];await $('save').onclick();await nap();
+      const c=sent.filter(x=>x[0]==='/api/config').pop();
+      out.push(c?(new URLSearchParams(c[1]).get('chstep')??'-'):'none')};
+  try{
+    await load(); out.push($('chstep').value);                    // 12500, as loaded
+    STAT=0; await refresh(); out.push($('chstep').value);         // Off: a digit on the knob
+    await saved();                             // untouched: none sent
+    await load(); out.push($('chstep').value);                    // the knob's Off
+    STAT=12500; await refresh(); out.push($('chstep').value);     // 12.5 again, on the knob
+    STAT=0; await refresh();
+    $('chstep').value='12500'; $('chstep').dispatchEvent(new Event('change'));
+    await refresh(); out.push($('chstep').value);                 // chosen here: kept
+    await saved();                             // ...and sent
+    $('chstep').value='0'; $('chstep').dispatchEvent(new Event('change'));
+    await saved();                             // Off chosen here: sent
+  }catch(e){out.push('error '+e)}
+  await nap(); window.fetch=of;
+  return out.join(',')})()"""
+
+
+def chan_step_live(k, b):
+    """GitHub #34: a digit tapped on the knob turns its channel step Off.
+    The network Icom's page shows that from the status, and a save sends the
+    step only where it was chosen here -- never one it read before back over
+    the knob's."""
+    got = b.js(CHSTEP_LIVE)
+    want = "12500,0,-,0,12500,12500,12500,0"
+    check(got == want, f"the page's channel step, live and saved: {got!r}, want {want!r}")
     check(b.go("/config", "typeof RIGS!=='undefined'&&RIGS&&RIGS.length===1"), "the page read again, as itself")
     check(b.js("$('chsteprow').hidden"), "...its row hidden again")
 
@@ -536,6 +583,7 @@ def case_config():
         screen_and_jack(k, b)
         ptt_hold(k, b)
         chan_step(k, b)
+        chan_step_live(k, b)
         check(b.js("!$('owrxnote').hidden&&$('rlistnote').hidden&&$('ubernote').hidden"),
               "the receivers' note, not the radios' one")
         check(b.js("!document.querySelector('#rlist input[data-k=port]')&&!document.querySelector('#rlist input[data-k=pass]')"),
@@ -676,6 +724,16 @@ def case_radio():
         check("chstep" not in k.radio(), "no chstep in /api/radio")
         check(b.js("$('steps').children.length===STEPS.length&&![...$('steps').children].some(e=>/\\./.test(e.textContent))"),
               "the steps the decades alone: no channel step button")
+        # ...as the network Icom's: a channel step the knob takes, then Off
+        # (a digit tapped on it) -- its button gone, the remote's step a
+        # decade again, and the old one never back from a later status.
+        got = b.js("""(()=>{const keep=R,out=[];
+          R=Object.assign({},keep,{chstep:12500,mode:'fm',freq:145500000});step=1000;stepsSync();
+          out.push(step,$('steps').children.length);
+          R=Object.assign({},R,{chstep:0});stepsSync();out.push(step,$('steps').children.length);
+          R=Object.assign({},R,{chstep:0});stepsSync();out.push(step);
+          R=keep;stepsSync();return out.join(',')})()""")
+        check(got == "12500,6,1000,5,1000", f"the remote's step, the channel step on and Off: {got!r}")
 
         names = b.js("[...$('bands').children].map(e=>e.textContent)")
         check(names == ["40m", "20m", "80m", "49m Broadcast", "2m FM Brügge", "FM broadcast", "Airband"],
