@@ -122,6 +122,7 @@ typedef struct {
     uint32_t   connects, closes, reconciles, rejects, unknown_cmds, sends, echoes;
     uint32_t   chronos, txa_sent, txa_failed, txa_skipped, txa_max_us;
     uint32_t   rx_packets, rx_lost, rx_concealed, dec_max_us;
+    uint16_t   pk_l, pk_r;               /* the loudest sample of each channel, in the last 10 s */
     uint32_t   send_max_ms;          /* the longest send_all, since the last report */
     uint32_t   rx_big, rx_derr;      /* packets over RX_OPUS_MAX; decodes that failed */
     int        rx_derr_code;         /* the last one's libopus error */
@@ -722,6 +723,12 @@ static void codec_task(void *arg)
                 if (us > S.dec_max_us) S.dec_max_us = us;
                 if (m > 0) {
                     last_n = m;
+                    for (int k = 0; k < m; k++) {
+                        const int l = pcm[2 * k] < 0 ? -pcm[2 * k] : pcm[2 * k];
+                        const int r = pcm[2 * k + 1] < 0 ? -pcm[2 * k + 1] : pcm[2 * k + 1];
+                        if (l > S.pk_l) S.pk_l = (uint16_t)l;
+                        if (r > S.pk_r) S.pk_r = (uint16_t)r;
+                    }
                     play(pcm, m, prev, S.sub_on, out);
                 } else {
                     if (!S.rx_derr) ESP_LOGW(TAG, "Opus decode failed: %d, on %u bytes", m, (unsigned)(n - 1));
@@ -1029,12 +1036,15 @@ static void k4_task(void *arg)
             if (C.fd >= 0)
                 ESP_LOGI(TAG, "rx audio, 10 s: %lu packets (%lu in all), %lu ring full, %lu concealed, "
                               "%lu decode errors (last %d), %lu not taken; decode %lu us at most | "
-                              "jack: %lu frames, %lu dropped, %lu underruns",
+                              "jack: %lu frames, %lu dropped, %lu underruns | peaks left %u, right %u, "
+                              "sub %s",
                          (unsigned long)(S.rx_packets - rep_pkts), (unsigned long)S.rx_packets,
                          (unsigned long)S.rx_lost, (unsigned long)S.rx_concealed,
                          (unsigned long)S.rx_derr, S.rx_derr_code, (unsigned long)S.rx_big,
                          (unsigned long)S.dec_max_us, (unsigned long)as.frames,
-                         (unsigned long)as.dropped, (unsigned long)as.underruns);
+                         (unsigned long)as.dropped, (unsigned long)as.underruns,
+                         (unsigned)S.pk_l, (unsigned)S.pk_r, S.sub_on ? "on" : "off");
+            S.pk_l = S.pk_r = 0;
             if (C.fd >= 0)
                 ESP_LOGI(TAG, "link, 10 s: WiFi %d dBm; this task paused %lu ms at most, a send took %lu ms "
                               "at most; last data %lu ms ago; internal free %u, lowest %u, block %u",
