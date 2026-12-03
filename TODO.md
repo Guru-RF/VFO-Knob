@@ -103,8 +103,7 @@ Ticked once the knob has worked with the radio itself, not only built for it.
       the sub receiver's own frequency and controls, VFO B, the antenna tuner
       and antennas, memories; the sub receiver's audio (Main in one ear, Sub in
       the other, with the sub or diversity on) is in, tried on a K4 with the sub on and off
-      (Main and Sub each in their own ear not yet confirmed by ear, only that
-      both play);
+      (Main in both ears with it off, each VFO in its own ear with both on);
       pictures for docs/k4.md
 
 **Xiegu**: the X6100 and X6200 through OpenX6X00's own TCI server, the
