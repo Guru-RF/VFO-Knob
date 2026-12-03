@@ -485,8 +485,9 @@ SHA-384 hash and nothing else is encrypted: keep it to your own network. The
 K4's server needs a password and Max Clients of 1 or more (the globe button,
 then SERVER SETTINGS). **Tried on one K4**: it is written from Elecraft's
 programmer's reference and K4remote's notes, and run against a mock K4 as
-well. The sub receiver, VFO B, the memories and the antennas are not
-there yet. **Help wanted**: with a K4, please try it and tell us how it
+well. With the sub receiver or diversity on, Main plays in one ear and Sub in
+the other (the radio's own MX mix); the sub receiver's frequency and controls,
+VFO B, the memories and the antennas are not there yet. **Help wanted**: with a K4, please try it and tell us how it
 went, with **Report a problem** on the knob's configuration page.
 
 Step by step: [the K4 guide](docs/k4.md).

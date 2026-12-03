@@ -14,6 +14,7 @@
  *                                  its front panel: the dial follows
  *   k4host password <port> <log>   a wrong password: the radio hangs up on it,
  *                                  and the face says why
+ *   k4host sub      <port> <log>   (--sub-on-after 2) the sub receiver turned on at the radio
  *   k4host silent   <port> <log>   (--mute-pong) a radio that stops
  *                                  answering: the link is called dead
  *
@@ -101,6 +102,7 @@ static void scenario_basic(void)
     check(s.smeter_dbm > -121.0f && s.smeter_dbm < -20.0f, "the S-meter is polled and read: %.0f dBm", s.smeter_dbm);
     check(fh_frames() > 400, "receive audio plays: %llu frames at 24 kHz", (unsigned long long)fh_frames());
     check(fh_logged("ready:"), "ready logged");
+    check(!fh_logged("the sub receiver is"), "the sub receiver is off, and nothing said of it");
 
     /* The dial. */
     radio_tune_by(5, 1, 100);
@@ -240,6 +242,17 @@ static void scenario_silent(void)
     check(st()->ptt_state == PTT_IDLE && !mock_has("would TRANSMIT"), "a radio that does not answer is not keyed");
 }
 
+/* The sub receiver is turned on at the radio, which does not say so: the knob's
+ * own question (the seed's, then the once-a-second one) is how it finds out --
+ * and from then on each ear has its own channel (k4_play_pcm; test_k4_parse). */
+static void scenario_sub(void)
+{
+    ready_up();
+    check(!fh_logged("the sub receiver is on"), "the sub receiver starts off: Main in both ears");
+    check(wait_log("the sub receiver is on", 5000), "the knob finds the sub receiver on at the radio, with no word from it");
+    check(fh_logged("left audio to the left ear"), "...and says what that does to the ears");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) return 2;
@@ -257,6 +270,7 @@ int main(int argc, char **argv)
     else if (!strcmp(sc, "change"))   scenario_change();
     else if (!strcmp(sc, "password")) scenario_password();
     else if (!strcmp(sc, "silent"))   scenario_silent();
+    else if (!strcmp(sc, "sub"))      scenario_sub();
     else { fprintf(stderr, "no scenario %s\n", sc); return 2; }
     printf("%d failure(s)\n", s_fails);
     return s_fails ? 1 : 0;

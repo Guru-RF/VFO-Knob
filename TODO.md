@@ -100,7 +100,10 @@ Ticked once the knob has worked with the radio itself, not only built for it.
 **Elecraft**
 - [x] K4 — the k4 firmware, a beta, tried on DC0SK's K4 (2026-11-07): the
       dial, the meters, PTT and audio both ways. To do: port 9204's TLS-PSK;
-      the sub receiver, VFO B, the antenna tuner and antennas, memories;
+      the sub receiver's own frequency and controls, VFO B, the antenna tuner
+      and antennas, memories; the sub receiver's audio (Main in one ear, Sub in
+      the other, with the sub or diversity on) is in, tried on the host only --
+      not yet on a K4 with the sub on;
       pictures for docs/k4.md
 
 **Xiegu**: the X6100 and X6200 through OpenX6X00's own TCI server, the

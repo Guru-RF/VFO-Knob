@@ -377,6 +377,11 @@ bool k4_apply(k4_status_t *st, const char *c)
         st->ap_on = c[2] == '1'; st->ap_width = (uint8_t)(c[3] - '0'); st->have_ap = true;
         return true;
     }
+    if (starts(c, "SB")) {                     /* SBn: the sub receiver, 0 off, 1 on */
+        if ((c[2] != '0' && c[2] != '1') || c[3]) return false;
+        st->sub_on = c[2] == '1'; st->have_sb = true;
+        return true;
+    }
     if (starts(c, "ID")) {
         strncpy(st->id, c + 2, sizeof st->id - 1);
         st->id[sizeof st->id - 1] = 0;
@@ -446,4 +451,22 @@ void k4_hex(char *out, const uint8_t *d, size_t n)
         out[2 * i + 1] = H[d[i] & 15];
     }
     out[2 * n] = 0;
+}
+
+/* --- audio out ----------------------------------------------------------- */
+
+void k4_play_pcm(const int16_t *pcm, int m, int16_t prev[2], bool split, int16_t *out)
+{
+    for (int k = 0; k < m; k++) {
+        const int16_t l = pcm[2 * k];
+        const int16_t r = split ? pcm[2 * k + 1] : l;
+        const int16_t pl = prev[0];
+        const int16_t pr = split ? prev[1] : prev[0];
+        out[4 * k]     = (int16_t)(((int)pl + (int)l) / 2);
+        out[4 * k + 1] = (int16_t)(((int)pr + (int)r) / 2);
+        out[4 * k + 2] = l;
+        out[4 * k + 3] = r;
+        prev[0] = l;
+        prev[1] = pcm[2 * k + 1];
+    }
 }

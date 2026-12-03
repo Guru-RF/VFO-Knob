@@ -17,6 +17,8 @@ Faults, for the paths a real radio does not take every day:
                         stays on receive (the capture of 2026-11-07 14:5x)
     --late-tx S         `TX;` takes effect S seconds later, and an `RX;` sent in the
                         meantime does nothing: the worst a slow radio could do
+    --sub-on-after S    S seconds in, the sub receiver is turned on at the radio
+                        (SB1) -- and not announced: only a question finds it out
     --change-after S    S seconds in, the radio is retuned from its own front
                         panel: 7.100 MHz, LSB
     --mute-pong         PING is never answered: the knob must call the link dead
@@ -44,7 +46,7 @@ LOCK = threading.Lock()
 RADIO = {
     "f": 14074000, "mode": "2", "bw": 2400, "is": 1500, "agc": 2, "rg": 0, "rit": 0, "rit_on": 0,
     "pc": 50, "pc_range": "H", "tx": 0, "tune": 0, "nb": 0, "nr": 0, "nr_level": 4, "na": 0,
-    "ap": 0, "ap_w": 1, "smeter": -73,
+    "ap": 0, "ap_w": 1, "smeter": -73, "sb": 0,
 }
 
 
@@ -159,6 +161,12 @@ def answer(cmd, send):
         r["ap"], r["ap_w"] = int(cmd[2]), int(cmd[3])
         log(f"APF {'on' if r['ap'] else 'off'} width {r['ap_w']}")
         send(cat("AP%d%d;" % (r["ap"], r["ap_w"])))
+    elif cmd == "SB":
+        send(cat("SB%d;" % r["sb"]))
+    elif cmd.startswith("SB") and len(cmd) == 3 and cmd[2] in "01":
+        r["sb"] = int(cmd[2])
+        log(f"sub receiver {'on' if r['sb'] else 'off'}")
+        send(cat("SB%d;" % r["sb"]))
     elif cmd == "ID":
         send(cat("ID017;"))
     elif cmd == "TM1":
@@ -226,6 +234,12 @@ def meters_loop(send):
         return
 
 
+def sub_on_later():
+    time.sleep(ARGS.sub_on_after)
+    RADIO["sb"] = 1
+    log("the sub receiver is turned on at the radio (not announced)")
+
+
 def change_later(send):
     time.sleep(ARGS.change_after)
     RADIO["f"] = 7100000
@@ -263,6 +277,8 @@ def serve(conn, addr):
     log(f"client {addr[0]}:{addr[1]} logged in")
     conn.settimeout(None)
     threading.Thread(target=meters_loop, args=(send,), daemon=True).start()
+    if ARGS.sub_on_after:
+        threading.Thread(target=sub_on_later, daemon=True).start()
     if ARGS.change_after:
         threading.Thread(target=change_later, args=(send,), daemon=True).start()
     buf = b""
@@ -317,6 +333,7 @@ def main():
     ap.add_argument("--ignore-tx", action="store_true")
     ap.add_argument("--late-tx", type=float, default=0)
     ap.add_argument("--change-after", type=float, default=0)
+    ap.add_argument("--sub-on-after", type=float, default=0)
     ap.add_argument("--mute-pong", action="store_true")
     ARGS = ap.parse_args()
     s = socket.socket()

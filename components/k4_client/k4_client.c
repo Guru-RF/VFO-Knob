@@ -13,7 +13,8 @@
  *     SLn;  how much audio jitter to ride out
  *
  * Audio is Opus both ways at 12 kHz: stereo from the radio (left Main, right
- * Sub -- the knob plays Main), mono to it, 20 ms a frame. The knob's audio
+ * Sub -- the knob plays Main in both ears, or with the sub receiver on, each to
+ * its ear), mono to it, 20 ms a frame. The knob's audio
  * runs at 24 kHz, so what the radio sends is doubled up, and the microphone
  * halved. The codec has a task of its own, below this one.
  *
@@ -131,6 +132,7 @@ typedef struct {
     uint32_t   pending_key, pending_unkey, pending_toggle, pending_tune;
     uint8_t    pending_abort;
     bool       audio_suspend;
+    bool       sub_on;               /* the sub receiver is on (SB): Main and Sub each to an ear */
     uint8_t    kind;                 /* KIND_* */
     uint32_t   t_keyed;
     char       note[16];
@@ -316,6 +318,8 @@ static void apply_status(void)
     if (r->have_nr) { S.dsp_has |= RADIO_DSP_NR; if (r->nr_on) S.dsp_on |= RADIO_DSP_NR; else S.dsp_on &= (uint8_t)~RADIO_DSP_NR; }
     if (r->have_na) { S.dsp_has |= RADIO_DSP_ANF; if (r->na_on) S.dsp_on |= RADIO_DSP_ANF; else S.dsp_on &= (uint8_t)~RADIO_DSP_ANF; }
     if (r->have_ap) { S.dsp_has |= RADIO_DSP_APF; if (r->ap_on) S.dsp_on |= RADIO_DSP_APF; else S.dsp_on &= (uint8_t)~RADIO_DSP_APF; }
+    const bool sub_moved = r->have_sb && r->sub_on != S.sub_on;
+    if (r->have_sb) S.sub_on = r->sub_on;
     if (r->have_nr) C.nr_level = r->nr_level;
     if (r->have_ap) C.ap_width = r->ap_width;
     if (r->have_tm) {
@@ -330,6 +334,10 @@ static void apply_status(void)
         strlcpy(S.model, "K4", sizeof S.model);
     }
     taskEXIT_CRITICAL(&S_LOCK);
+    if (sub_moved)
+        ESP_LOGI(TAG, "the sub receiver is %s: %s", r->sub_on ? "on" : "off",
+                 r->sub_on ? "the radio's left audio to the left ear, its right to the right (its MX mix)"
+                           : "Main in both ears");
 }
 
 /* A status that moved the transmit state is the radio's word on the key. */
@@ -404,7 +412,7 @@ static void on_cat_cmd(const char *cmd, uint32_t t)
     /* Each command is taken alone, so that a field is "heard" only once. */
     r->have_f = r->have_tx = r->have_mode = r->have_bw = r->have_smeter = r->have_tm =
         r->have_agc = r->have_rg = r->have_rit = r->have_is = r->have_nb = r->have_nr =
-        r->have_na = r->have_ap = r->have_id = false;
+        r->have_na = r->have_ap = r->have_id = r->have_sb = false;
     r->pong = false;
     r->err = 0;
     const bool cmd_is_tq = cmd[0] == 'T' && cmd[1] == 'Q';
@@ -654,18 +662,14 @@ static void tx_frame(OpusEncoder *enc)
     else S.txa_failed++;
 }
 
-/* The radio's frame -- 12 kHz stereo, Main on the left -- to the jack: Main
- * in both ears, each sample doubled up with its midpoint to the knob's 24 kHz.
- * `prev` is the last sample, so that the first midpoint joins on. */
-static void play(const int16_t *pcm, int m, int16_t *prev, int16_t *out)
+/* The radio's frame -- 12 kHz stereo, as its MX command mixes it, Main on the
+ * left and Sub on the right by default -- to the jack, doubled up to the knob's
+ * 24 kHz. With the sub receiver on (diversity turns it on) each channel goes to
+ * its own ear; with it off, Main goes to both. `prev` is each channel's last
+ * sample, so that the first midpoint joins on. */
+static void play(const int16_t *pcm, int m, int16_t prev[2], bool split, int16_t *out)
 {
-    for (int k = 0; k < m; k++) {
-        const int16_t x = pcm[2 * k];
-        const int16_t mid = (int16_t)(((int)*prev + (int)x) / 2);
-        out[(UP * k) * 2] = out[(UP * k) * 2 + 1] = mid;
-        out[(UP * k + 1) * 2] = out[(UP * k + 1) * 2 + 1] = x;
-        *prev = x;
-    }
+    k4_play_pcm(pcm, m, prev, split, out);
     audio_out_feed_pcm16(out, (size_t)(UP * m), 2);
 }
 
@@ -690,7 +694,7 @@ static void codec_task(void *arg)
     uint8_t last = 0;
     int     last_n = TX_FRAME;
     bool    have_last = false;
-    int16_t prev = 0;
+    int16_t prev[2] = { 0, 0 };
     int64_t next_tx = 0;
     for (;;) {
         const bool keyed = S.ptt.state == PTT_REQ_ON || S.ptt.state == PTT_ON;
@@ -709,7 +713,7 @@ static void codec_task(void *arg)
                         const int m = opus_decode(dec, NULL, 0, pcm, last_n, 0);
                         if (m <= 0) break;
                         S.rx_concealed++;
-                        play(pcm, m, &prev, out);
+                        play(pcm, m, prev, S.sub_on, out);
                     }
                 }
                 const int64_t t0 = esp_timer_get_time();
@@ -718,7 +722,7 @@ static void codec_task(void *arg)
                 if (us > S.dec_max_us) S.dec_max_us = us;
                 if (m > 0) {
                     last_n = m;
-                    play(pcm, m, &prev, out);
+                    play(pcm, m, prev, S.sub_on, out);
                 } else {
                     if (!S.rx_derr) ESP_LOGW(TAG, "Opus decode failed: %d, on %u bytes", m, (unsigned)(n - 1));
                     S.rx_derr++;
@@ -784,6 +788,7 @@ static void session_end(const char *why, bool polite)
         close(fd);
     }
     C.got_any = C.seeded = C.tx_asked = C.audio_seen = false;
+    S.sub_on = false;                                 /* Main in both ears until the radio says otherwise */
     k4_framer_init(&C.fr);
     memset(&C.st, 0, sizeof C.st);
     const uint32_t t = now_ms();
@@ -825,7 +830,7 @@ static void seed(void)
 {
     static const char *const Q[] = {
         "IF;", "FA;", "MD;", "BW;", "IS;", "SM;", "SMH;", "GT;", "RG;", "RO;", "PC;",
-        "NB;", "NR;", "NA;", "AP;", "ID;", "TM1;",
+        "NB;", "NR;", "NA;", "AP;", "SB;", "ID;", "TM1;",
     };
     for (size_t i = 0; i < sizeof Q / sizeof Q[0] && C.fd >= 0; i++) cat("%s", Q[i]);
 }
@@ -998,6 +1003,7 @@ static void poll_radio(uint32_t t)
     if (t - C.t_poll_if >= 1000) {
         C.t_poll_if = t;
         cat("IF;");
+        cat("SB;");
     }
 }
 
