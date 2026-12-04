@@ -338,6 +338,53 @@ static void test_commands(void)
     CHECK_STR(h, "00abff");
 }
 
+/* The sub receiver, and what it does to the ears. */
+static void test_sub_and_ears(void)
+{
+    k4_status_t st;
+    CASE("SB: the sub receiver on and off");
+    memset(&st, 0, sizeof st);
+    CHECK(k4_apply(&st, "SB1"));
+    CHECK(st.have_sb && st.sub_on);
+    CHECK(k4_apply(&st, "SB0"));
+    CHECK(st.have_sb && !st.sub_on);
+    memset(&st, 0, sizeof st);
+    CHECK(!k4_apply(&st, "SB2"));
+    CHECK(!k4_apply(&st, "SB"));
+    CHECK(!k4_apply(&st, "SB10"));
+    CHECK(!st.have_sb);
+
+    /* 12 kHz stereo: Main climbs 100, 200, 300; Sub is the same times -1. */
+    const int16_t pcm[6] = { 100, -100, 200, -200, 300, -300 };
+    int16_t out[12], prev[2] = { 0, 0 };
+
+    CASE("sub receiver on: Main to the left ear, Sub to the right");
+    k4_play_pcm(pcm, 3, prev, true, out);
+    const int16_t want_split[12] = { 50, -50, 100, -100, 150, -150, 200, -200, 250, -250, 300, -300 };
+    CHECK(memcmp(out, want_split, sizeof out) == 0);
+    CHECK(prev[0] == 300 && prev[1] == -300);
+
+    CASE("sub receiver off: Main in both ears, as before, whatever the right channel holds");
+    memset(prev, 0, sizeof prev);
+    k4_play_pcm(pcm, 3, prev, false, out);
+    const int16_t want_main[12] = { 50, 50, 100, 100, 150, 150, 200, 200, 250, 250, 300, 300 };
+    CHECK(memcmp(out, want_main, sizeof out) == 0);
+    CHECK(prev[0] == 300);
+
+    CASE("each channel's midpoint joins on to its own last sample, frame after frame");
+    memset(prev, 0, sizeof prev);
+    int16_t a[4], b[4];
+    k4_play_pcm(pcm, 1, prev, true, a);          /* 100,-100 */
+    k4_play_pcm(pcm + 2, 1, prev, true, b);      /* 200,-200: its first midpoint is 150,-150 */
+    CHECK(b[0] == 150 && b[1] == -150 && b[2] == 200 && b[3] == -200);
+
+    CASE("the sub receiver switched on between frames: no jump in the right ear");
+    memset(prev, 0, sizeof prev);
+    k4_play_pcm(pcm, 1, prev, false, a);         /* Main in both; Sub's own last sample is remembered */
+    k4_play_pcm(pcm + 2, 1, prev, true, b);
+    CHECK(b[1] == (-100 + -200) / 2);            /* joins on to Sub's last sample, not to Main's */
+}
+
 /* Whatever comes off the network: no crash, no overrun, and the framer still
  * finds a real frame after it. */
 static void test_fuzz(void)
@@ -406,5 +453,6 @@ T_MAIN({
     test_status();
     test_cat_text();
     test_commands();
+    test_sub_and_ears();
     test_fuzz();
 })

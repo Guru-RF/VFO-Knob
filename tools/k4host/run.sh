@@ -38,5 +38,7 @@ run late     "--late-tx 2.5"
 run change   "--change-after 4"
 run password ""
 run silent   "--mute-pong"
+run sub      "--stereo --sub-on-after 3 --sub-off-after 6"
+run drop     "--stereo --sub-on-after 0.5 --drop-after 3"
 echo "$fails scenario(s) failed"
 exit $fails

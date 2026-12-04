@@ -17,6 +17,15 @@ Faults, for the paths a real radio does not take every day:
                         stays on receive (the capture of 2026-11-07 14:5x)
     --late-tx S         `TX;` takes effect S seconds later, and an `RX;` sent in the
                         meantime does nothing: the worst a slow radio could do
+    --sub-on-after S    S seconds in, the sub receiver is turned on at the radio
+                        (SB1) -- and not announced: only a question finds it out
+    --sub-off-after S   S seconds in, the sub receiver is turned off (SB0), as
+                        quietly
+    --drop-after S      S seconds in, the radio drops the knob, once; the knob
+                        logs in again, and the radio is as it was
+    --stereo            a stereo test signal instead of silence: Main's channel
+                        (the left) a 600 Hz tone, Sub's (the right) a quieter
+                        1500 Hz one, so that the knob's ears tell which went where
     --change-after S    S seconds in, the radio is retuned from its own front
                         panel: 7.100 MHz, LSB
     --mute-pong         PING is never answered: the knob must call the link dead
@@ -24,7 +33,8 @@ Faults, for the paths a real radio does not take every day:
 What this is NOT: a K4. Its audio is the empty Opus packet -- a TOC byte and
 nothing else, which a decoder takes as a lost frame and conceals -- sent every
 20 ms once `EM` has been seen: enough for the knob's receive path to run,
-nothing to listen to. What it accepts back, it counts and logs (header only).
+nothing to listen to (--stereo: one packet of two tones, over and over). What
+it accepts back, it counts and logs (header only).
 """
 import argparse
 import hashlib
@@ -38,13 +48,23 @@ import time
 START = bytes([0xFE, 0xFD, 0xFC, 0xFB])
 END = bytes([0xFB, 0xFC, 0xFD, 0xFE])
 OPUS_EMPTY_STEREO_20MS = bytes([0xDC])     # CELT SWB, 20 ms, stereo, one frame, no bytes
+# --stereo: one 20 ms frame of 12 kHz stereo Opus, sent over and over. Left a
+# 600 Hz tone at 8000, right 1500 Hz at 3000: whole cycles in 20 ms, so that
+# the repeats join. Made with libopus 1.6.1 -- opus_encoder_create(12000, 2,
+# OPUS_APPLICATION_RESTRICTED_LOWDELAY), OPUS_SET_BITRATE(32000) and
+# OPUS_SET_PREDICTION_DISABLED(1), so each frame stands alone -- its 11th frame.
+# It decodes to peaks of about 9500 on the left and 3400 on the right.
+OPUS_TWO_TONES_20MS = bytes.fromhex(
+    "bc65054b4ef16d00ecae6735dcacc33988113b12df9ebfdf38adbd204750c8feab2088"
+    "47a2517f50658b6bf93b4c881abcd1df1eee811193b50bee6185ceaaeaf5e339fd99ff"
+    "27c3ef1dc7de2bd9a38bb0")
 
 ARGS = None
 LOCK = threading.Lock()
 RADIO = {
     "f": 14074000, "mode": "2", "bw": 2400, "is": 1500, "agc": 2, "rg": 0, "rit": 0, "rit_on": 0,
     "pc": 50, "pc_range": "H", "tx": 0, "tune": 0, "nb": 0, "nr": 0, "nr_level": 4, "na": 0,
-    "ap": 0, "ap_w": 1, "smeter": -73,
+    "ap": 0, "ap_w": 1, "smeter": -73, "sb": 0,
 }
 
 
@@ -159,6 +179,12 @@ def answer(cmd, send):
         r["ap"], r["ap_w"] = int(cmd[2]), int(cmd[3])
         log(f"APF {'on' if r['ap'] else 'off'} width {r['ap_w']}")
         send(cat("AP%d%d;" % (r["ap"], r["ap_w"])))
+    elif cmd == "SB":
+        send(cat("SB%d;" % r["sb"]))
+    elif cmd.startswith("SB") and len(cmd) == 3 and cmd[2] in "01":
+        r["sb"] = int(cmd[2])
+        log(f"sub receiver {'on' if r['sb'] else 'off'}")
+        send(cat("SB%d;" % r["sb"]))
     elif cmd == "ID":
         send(cat("ID017;"))
     elif cmd == "TM1":
@@ -205,10 +231,11 @@ def answer(cmd, send):
 
 def audio_loop(send):
     seq = 0
+    body = OPUS_TWO_TONES_20MS if ARGS.stereo else OPUS_EMPTY_STEREO_20MS
     try:
         while True:
             time.sleep(0.02)
-            payload = bytes([1, 1, seq & 0xFF, 3]) + struct.pack("<H", 240) + b"\x00" + OPUS_EMPTY_STEREO_20MS
+            payload = bytes([1, 1, seq & 0xFF, 3]) + struct.pack("<H", 240) + b"\x00" + body
             send(frame(payload))
             seq += 1
     except OSError:
@@ -224,6 +251,34 @@ def meters_loop(send):
                 send(cat("TM003000%03d012;" % (RADIO["pc"] if RADIO["pc_range"] == "H" else RADIO["pc"])))
     except OSError:
         return
+
+
+def sub_on_later():
+    time.sleep(ARGS.sub_on_after)
+    RADIO["sb"] = 1
+    log("the sub receiver is turned on at the radio (not announced)")
+
+
+def sub_off_later():
+    time.sleep(ARGS.sub_off_after)
+    RADIO["sb"] = 0
+    log("the sub receiver is turned off at the radio (not announced)")
+
+
+DROPPED = threading.Event()
+
+
+def drop_later(conn):
+    """The radio hangs up on the knob, once: the knob is to log in again."""
+    time.sleep(ARGS.drop_after)
+    if DROPPED.is_set():
+        return
+    DROPPED.set()
+    log("the radio drops the client")
+    try:
+        conn.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
 
 
 def change_later(send):
@@ -263,6 +318,12 @@ def serve(conn, addr):
     log(f"client {addr[0]}:{addr[1]} logged in")
     conn.settimeout(None)
     threading.Thread(target=meters_loop, args=(send,), daemon=True).start()
+    if ARGS.sub_on_after:
+        threading.Thread(target=sub_on_later, daemon=True).start()
+    if ARGS.sub_off_after:
+        threading.Thread(target=sub_off_later, daemon=True).start()
+    if ARGS.drop_after and not DROPPED.is_set():
+        threading.Thread(target=drop_later, args=(conn,), daemon=True).start()
     if ARGS.change_after:
         threading.Thread(target=change_later, args=(send,), daemon=True).start()
     buf = b""
@@ -317,6 +378,10 @@ def main():
     ap.add_argument("--ignore-tx", action="store_true")
     ap.add_argument("--late-tx", type=float, default=0)
     ap.add_argument("--change-after", type=float, default=0)
+    ap.add_argument("--sub-on-after", type=float, default=0)
+    ap.add_argument("--sub-off-after", type=float, default=0)
+    ap.add_argument("--drop-after", type=float, default=0)
+    ap.add_argument("--stereo", action="store_true")
     ap.add_argument("--mute-pong", action="store_true")
     ARGS = ap.parse_args()
     s = socket.socket()

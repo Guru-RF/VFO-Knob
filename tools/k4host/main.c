@@ -14,6 +14,12 @@
  *                                  its front panel: the dial follows
  *   k4host password <port> <log>   a wrong password: the radio hangs up on it,
  *                                  and the face says why
+ *   k4host sub      <port> <log>   (--stereo --sub-on-after 3 --sub-off-after 6)
+ *                                  the sub receiver turned on at the radio, and
+ *                                  off: what each ear is given, all along
+ *   k4host drop     <port> <log>   (--stereo --sub-on-after 0.5 --drop-after 3)
+ *                                  the link lost with the sub receiver on: the
+ *                                  knob forgets it, and asks again
  *   k4host silent   <port> <log>   (--mute-pong) a radio that stops
  *                                  answering: the link is called dead
  *
@@ -29,8 +35,11 @@
 #include "radio.h"
 
 bool     fh_logged(const char *needle);
+int      fh_log_count(const char *needle);
 bool     fh_mic_active(void);
 uint64_t fh_frames(void);
+void     fh_ears_reset(void);
+void     fh_ears(int *left, int *right, uint64_t *differ, uint64_t *frames);
 static int s_fails;
 
 static void check(bool ok, const char *fmt, ...)
@@ -101,6 +110,7 @@ static void scenario_basic(void)
     check(s.smeter_dbm > -121.0f && s.smeter_dbm < -20.0f, "the S-meter is polled and read: %.0f dBm", s.smeter_dbm);
     check(fh_frames() > 400, "receive audio plays: %llu frames at 24 kHz", (unsigned long long)fh_frames());
     check(fh_logged("ready:"), "ready logged");
+    check(!fh_logged("the sub receiver is"), "the sub receiver is off, and nothing said of it");
 
     /* The dial. */
     radio_tune_by(5, 1, 100);
@@ -240,6 +250,73 @@ static void scenario_silent(void)
     check(st()->ptt_state == PTT_IDLE && !mock_has("would TRANSMIT"), "a radio that does not answer is not keyed");
 }
 
+/* What the jack is given over the next `ms_n` ms: each ear's loudest sample,
+ * and in how many frames the two ears differ. The mock's --stereo signal has
+ * a 600 Hz tone on the left (peaks about 9500) and a 1500 Hz one on the right
+ * (about 3400): Main in both ears is the left one in each, the two the same;
+ * each channel to its ear is the two apart. */
+typedef struct { int left, right; unsigned long long differ, frames; } ears_t;
+static ears_t hear(int ms_n)
+{
+    ears_t e;
+    uint64_t d, f;
+    fh_ears_reset();
+    ms(ms_n);
+    fh_ears(&e.left, &e.right, &d, &f);
+    e.differ = d;
+    e.frames = f;
+    return e;
+}
+static bool main_in_both(const ears_t *e) { return e->frames > 2000 && e->differ == 0 && e->left > 6000; }
+static bool each_its_own(const ears_t *e)
+{
+    return e->frames > 2000 && e->differ > e->frames / 2 && e->left > 6000 && e->right > 2000 && e->right < 5000;
+}
+
+/* The sub receiver turned on at the radio, and off, neither of which it says:
+ * the knob's own question (the seed's, then the once-a-second one) is how it
+ * finds out. What the jack is given shows where each channel went: the routing
+ * itself (k4_play_pcm) is test_k4_parse's, this is the client's wiring to it. */
+static void scenario_sub(void)
+{
+    ready_up();
+    check(!fh_logged("the sub receiver is"), "the sub receiver starts off, and the radio's SB0 is no news");
+    ears_t e = hear(500);
+    check(main_in_both(&e), "...Main in both ears: the left channel, %d, in each (%d), %llu of %llu frames differ",
+          e.left, e.right, e.differ, e.frames);
+    check(wait_log("the sub receiver is on", 5000), "the knob finds the sub receiver on at the radio, with no word from it");
+    check(fh_logged("left audio to the left ear"), "...and says what that does to the ears");
+    ms(200);
+    e = hear(500);
+    check(each_its_own(&e), "...and each ear has its own channel: left %d (the 600 Hz), right %d (the 1500 Hz), "
+          "%llu of %llu frames differ", e.left, e.right, e.differ, e.frames);
+    check(wait_log("the sub receiver is off", 5000), "the sub receiver turned off at the radio: found out the same way");
+    ms(200);
+    e = hear(500);
+    check(main_in_both(&e), "...and Main is in both ears again: %d and %d, %llu of %llu frames differ",
+          e.left, e.right, e.differ, e.frames);
+}
+
+/* The link lost while the sub receiver is on: the knob forgets it -- Main in
+ * both ears until the radio says otherwise -- and the next session asks again.
+ * The radio says it is on, which is news to the knob, so it says so a second
+ * time: that is how forgetting shows. Then each ear has its own again. */
+static void scenario_drop(void)
+{
+    ready_up();
+    check(wait_log("the sub receiver is on", 5000), "the sub receiver on, in the first session");
+    check(wait_log("the radio closed the connection", 6000), "the radio drops the knob");
+    int t = 0;
+    while (fh_log_count("the sub receiver is on") < 2 && t < 6000) { ms(25); t += 25; }
+    check(fh_log_count("the sub receiver is on") == 2, "the next session finds it on as news: forgotten with the link "
+          "(said %d times)", fh_log_count("the sub receiver is on"));
+    check(st()->link == RADIO_LINK_READY, "...the link is back: %d", (int)s.link);
+    ms(200);
+    const ears_t e = hear(500);
+    check(each_its_own(&e), "...and each ear has its own channel again: left %d, right %d, %llu of %llu frames differ",
+          e.left, e.right, e.differ, e.frames);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) return 2;
@@ -257,6 +334,8 @@ int main(int argc, char **argv)
     else if (!strcmp(sc, "change"))   scenario_change();
     else if (!strcmp(sc, "password")) scenario_password();
     else if (!strcmp(sc, "silent"))   scenario_silent();
+    else if (!strcmp(sc, "sub"))      scenario_sub();
+    else if (!strcmp(sc, "drop"))     scenario_drop();
     else { fprintf(stderr, "no scenario %s\n", sc); return 2; }
     printf("%d failure(s)\n", s_fails);
     return s_fails ? 1 : 0;

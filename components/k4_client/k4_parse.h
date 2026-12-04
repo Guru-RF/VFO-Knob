@@ -99,6 +99,7 @@ typedef struct {
     bool     have_nr;    bool nr_on; uint8_t nr_level;     /* noise reduction: 0-10 */
     bool     have_na;    bool na_on;            /* the auto notch */
     bool     have_ap;    bool ap_on; uint8_t ap_width;     /* the audio peak filter: 0-2 */
+    bool     have_sb;    bool    sub_on;        /* SB: the sub receiver (diversity turns it on too) */
     bool     have_id;    char    id[12];        /* ID: "017" is a K4 */
     bool     pong;
     int      err;        /* ER: the code of an error the radio reported; 0 none */
@@ -111,6 +112,17 @@ bool k4_apply(k4_status_t *st, const char *cmd);
 /* K4 MD digit <-> the knob's mode names. NULL / 0 for what has none. */
 const char *k4_mode_name(char md);
 char        k4_mode_digit(const char *name);
+
+/* The radio's audio frame -- 12 kHz stereo, as the radio mixes it (its MX
+ * command; by default Main on the left, Sub on the right) -- to the knob's
+ * 24 kHz stereo, each sample doubled up with its midpoint. `prev` holds each
+ * channel's last sample, so that the first midpoint joins on.
+ *
+ * split: each channel to its own ear -- Main in one, Sub in the other, which is
+ * what a sub receiver or diversity is for. Not split: the left channel (Main)
+ * in both ears, as the sub receiver being off leaves the right one with
+ * nothing to say. out holds 4 * m samples. */
+void k4_play_pcm(const int16_t *pcm, int m, int16_t prev[2], bool split, int16_t *out);
 
 /* GT's digit <-> the knob's AGC names ("off", "slow", "fast"). */
 const char *k4_agc_name(uint8_t gt);
