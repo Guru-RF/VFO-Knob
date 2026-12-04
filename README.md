@@ -46,7 +46,7 @@ knob's VOLUME and MIC GAIN as the radio's AF and MIC gain. No audio crosses
 it: you talk into the radio's own microphone, or a headset paired with the
 radio. See [Over Bluetooth](docs/icom.md#over-bluetooth-ic-705).
 
-With an **Elecraft K4**, a beta tried on one radio, it is a remote
+With an **Elecraft K4**, tried on one radio, it is a remote
 client of the radio over WiFi, as K4remote is, with audio both ways. See
 [Elecraft K4](#elecraft-k4).
 
@@ -208,7 +208,7 @@ feature per issue lets each be answered, built and closed on its own.
 
 | | |
 |---|---|
-| **Tune** | Per-digit step selection: tap a digit to set the decade, from 10 Hz to 100 MHz (1 GHz on an IC-9700's 23 cm). From the 1 MHz digit up the digits under it stay as they are: at the 10 MHz digit, 145.500 goes to 155.500. On the Icom firmware over WiFi or the LAN (not over Bluetooth), in FM and AM from 27 MHz up, a channel's step too: 5, 6.25, 12.5, 25 or 50 kHz, chosen with a tap on the step's name, and off until chosen; a tap on a digit there is its decade again and turns it off. Acceleration on top, so a flick crosses a band and a slow turn lands on 10 Hz. |
+| **Tune** | Per-digit step selection: tap a digit to set the decade, from 10 Hz to 100 MHz (1 GHz on an IC-9700's 23 cm). From the 1 MHz digit up the digits under it stay as they are: at the 10 MHz digit, 145.500 goes to 155.500. On the Icom firmware over WiFi or the LAN (not over Bluetooth), in FM and AM from 27 MHz up, a channel's step too: 5, 6.25, 12.5, 25 or 50 kHz, chosen with a tap on the step's name, and off until chosen; a tap on a digit there is its decade again and turns it off. [@LaMaWieze](https://github.com/LaMaWieze) asked for these steps in [#34](https://github.com/Guru-RF/VFO-Knob/issues/34), tried them on an IC-9700 on 2 m, 70 cm and 23 cm, and suggested that tap, which came in 1.34.1 ([#46](https://github.com/Guru-RF/VFO-Knob/pull/46)). Acceleration on top, so a flick crosses a band and a slow turn lands on 10 Hz. |
 | **PTT** | Toggle — tap to key, tap anywhere along the bottom to unkey. It keys as the finger lifts from a tap, so a swipe that starts on the bottom of the face never keys; on the air, a touch there unkeys at once. On a radio with a choice of antennas — a FlexRadio's slice, the IC-7610, the IC-R8600 — a press held half a second opens them instead, with a buzz, and keys nothing; there a tap keys 0.15 s after the lift, so that the glass losing a held finger for a moment is never taken for a tap. Nothing vibrates while you transmit: the motor sits beside the microphone and would be heard on the air, so the red screen alone says you are keyed, and you feel the unkey once the radio is back on receive. A four-rung teardown ends in dropping the socket. The transmit time-out is the radio's own. Or held to transmit, with **Hold the PTT to transmit** ticked under **Audio** on the configuration page (unticked as the knob comes): a press that has stayed 0.1 s in place keys, so a tap or a swipe keys nothing, and the radio unkeys 0.15 s after the lift — a finger the glass gives back sooner is the same over; a swipe, the link going or the face taking the press unkeys at once. A held press then opens no antennas: swipe down for them. |
 | **Meters** | S-meter in receive; SWR, auto-ranging forward power (to 2.5 kW) and mic level in transmit, each holding its peak for a second before it falls, so SSB reads as speech rather than flicker. The mic level uses AetherSDR's own scale: amber from −10 dB, red from 0. SWR above 2.5 turns its reading red. |
 | **Audio** | RX audio out of the 3.5 mm jack, TX audio from the onboard mic, both with adjustable level. The jack is a line output: for wired earphones or a headset still too quiet at a volume of 100, its level on the configuration page goes up to 12 dB above the volume, in steps of 3, a loud passage turned down rather than clipped. The built-in microphone is very good — clear, natural speech on the air, ideal for amateur radio — so the knob needs no headset or hand mic. On AetherSDR and the Icoms the page can have the knob key the radio's own microphone input instead, as a foot switch would: AetherSDR's — the computer's, a USB microphone say — or the Icom's own MIC, USB or ACC, as the radio has it set. |
@@ -364,6 +364,8 @@ boot.
 The page opens but the knob stays on **NO LINK**: either AetherSDR's TCI server
 is not running — see *First run* — or the computer's firewall is turning the
 knob away. The knob connects *to* AetherSDR, so the computer has to let it in.
+[@k0jmamsat](https://github.com/k0jmamsat) confirmed that AetherSDR was
+working over USB on Windows 11 in [#48](https://github.com/Guru-RF/VFO-Knob/issues/48).
 
 Over the cable the link has no internet access, which is correct: nothing lies
 behind the knob. With no gateway on it, Windows lists it as *Unidentified
@@ -470,7 +472,7 @@ Step by step: [the OpenX6X00 guide](docs/openx6x00.md).
 
 ## Elecraft K4
 
-The k4 firmware (`vfo-knob-k4`), a **beta**, makes the knob a remote client of
+The k4 firmware (`vfo-knob-k4`) makes the knob a remote client of
 an [Elecraft K4](https://elecraft.com/products/k4-direct-sampling-sdr-transceiver),
 as K4remote and the K4/0 are: over WiFi, to the radio's remote server, with
 no computer in between. The dial tunes VFO A, the editors set the mode, the
@@ -485,11 +487,13 @@ SHA-384 hash and nothing else is encrypted: keep it to your own network. The
 K4's server needs a password and Max Clients of 1 or more (the globe button,
 then SERVER SETTINGS). **Tried on one K4**: it is written from Elecraft's
 programmer's reference and K4remote's notes, and run against a mock K4 as
-well. With the sub receiver or diversity on, wired stereo headphones get Main
-in one ear and Sub in the other (with the radio's default mix: the only one
-tried, and only by the contributor who wrote it); a Bluetooth headset or
-speaker is mono, and gets the two mixed. The sub receiver's frequency and
-controls, VFO B, the memories and the antennas are not there yet.
+well. With the sub receiver on and the radio's default mix, wired stereo
+headphones get Main in one ear and Sub in the other. Simon Keimer (DC0SK)
+wrote that split and tried it on their own K4 with wired headphones
+([#47](https://github.com/Guru-RF/VFO-Knob/pull/47)). Diversity and the
+radio's other mixes are not tried yet. A Bluetooth headset or speaker is
+mono, and gets the two mixed. The sub receiver's frequency and controls,
+VFO B, the memories and the antennas are not there yet.
 **Help wanted**: with a K4, please try it and tell us how it went, with
 **Report a problem** on the knob's configuration page.
 
