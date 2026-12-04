@@ -244,7 +244,38 @@ bool fh_mic_active(void) { return s_mic; }
 void audio_in_set_active(bool on) { s_mic = on; }
 void audio_in_set_settle_ms(uint16_t ms) { (void)ms; }
 bool audio_in_take(int16_t *out, size_t samples) { (void)out; (void)samples; usleep(10000); return false; }
-bool audio_out_feed_pcm16(const int16_t *pcm, size_t frames, uint8_t channels) { (void)pcm; (void)channels; s_frames += frames; return true; }
+/* ...but what each ear is given is kept: its loudest sample, and in how many
+ * frames the two ears differ (fh_ears), since fh_ears_reset(). */
+static pthread_mutex_t s_ears_lock = PTHREAD_MUTEX_INITIALIZER;
+static int      s_ear_l, s_ear_r;
+static uint64_t s_ears_differ, s_ears_frames;
+void fh_ears_reset(void)
+{
+    pthread_mutex_lock(&s_ears_lock);
+    s_ear_l = s_ear_r = 0;
+    s_ears_differ = s_ears_frames = 0;
+    pthread_mutex_unlock(&s_ears_lock);
+}
+void fh_ears(int *left, int *right, uint64_t *differ, uint64_t *frames)
+{
+    pthread_mutex_lock(&s_ears_lock);
+    *left = s_ear_l; *right = s_ear_r; *differ = s_ears_differ; *frames = s_ears_frames;
+    pthread_mutex_unlock(&s_ears_lock);
+}
+bool audio_out_feed_pcm16(const int16_t *pcm, size_t frames, uint8_t channels)
+{
+    pthread_mutex_lock(&s_ears_lock);
+    for (size_t i = 0; channels == 2 && i < frames; i++) {
+        const int l = abs(pcm[2 * i]), r = abs(pcm[2 * i + 1]);
+        if (l > s_ear_l) s_ear_l = l;
+        if (r > s_ear_r) s_ear_r = r;
+        if (pcm[2 * i] != pcm[2 * i + 1]) s_ears_differ++;
+        s_ears_frames++;
+    }
+    pthread_mutex_unlock(&s_ears_lock);
+    s_frames += frames;
+    return true;
+}
 
 
 /* ---- a mutex */

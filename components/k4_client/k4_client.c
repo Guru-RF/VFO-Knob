@@ -21,8 +21,9 @@
  * Only what a knob does is here: tune, mode, passband, AGC, RF gain, RIT,
  * the DSP switches, the S-meter and the transmit meters, PTT and a tune
  * carrier. The panadapter is never asked for, and what comes of it is
- * skipped. The sub receiver, memories, the antenna tuner and the antennas
- * are not here.
+ * skipped. Of the sub receiver only whether it is on (SB) is here, for the
+ * ears; its frequency and controls, memories, the antenna tuner and the
+ * antennas are not.
  *
  * Tried on one K4 (DC0SK's, 2026-11-07); written from the programmer's
  * reference and K4remote's notes, and run against tools/mock_k4.py
