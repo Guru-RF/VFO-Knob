@@ -98,7 +98,7 @@ Ticked once the knob has worked with the radio itself, not only built for it.
 - [ ] TS-890
 
 **Elecraft**
-- [x] K4 — the k4 firmware, a beta, tried on DC0SK's K4 (2026-11-07): the
+- [x] K4 — the k4 firmware, tried on DC0SK's K4 (2026-11-07): the
       dial, the meters, PTT and audio both ways. To do: port 9204's TLS-PSK;
       the sub receiver's own frequency and controls, VFO B, the antenna tuner
       and antennas, memories; the sub receiver's audio (Main in one ear, Sub in

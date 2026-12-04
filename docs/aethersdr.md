@@ -41,9 +41,26 @@ nothing of it and goes to WiFi.
    WiFi: over the cable the knob always talks to the computer it is plugged into.
    Up to four computers can be listed, each with a name for the dial.
 
-Until AetherSDR answers, the knob says so, with its addresses — over the cable,
-the computer's firewall is the usual reason: see the README's
-[If the knob says NO LINK](../README.md#if-the-knob-says-no-link).
+Until AetherSDR answers, the knob says so, with its addresses. Over the
+cable the computer's firewall is the usual reason, but check in this order:
+
+1. **The cable.** The computer has `10.55.42.2` on the knob's adapter
+   (`ipconfig` on Windows), and `http://10.55.42.1` opens the knob's page; if
+   not, see the README's
+   [If the page does not open](../README.md#if-the-page-does-not-open). On
+   Windows, *Network Connections* (**Win+R**, `ncpa.cpl`) can show that
+   adapter as *Ethernet 2* or another number, an *Unidentified network* —
+   normal for a link with nothing behind it — with *RF.Guru VFO-Knob network*
+   or *UsbNcm Host Device* under it.
+2. **AetherSDR's TCI server** is on, on the port the knob's page has for it
+   (50001 unless it was changed).
+3. **The firewall.** The README's rule, in
+   [If the knob says NO LINK](../README.md#if-the-knob-says-no-link), lets in
+   the knob's address alone, on that port: paste it whole into a PowerShell
+   opened as administrator. The firewall itself stays on.
+
+[@k0jmamsat](https://github.com/k0jmamsat) confirmed that AetherSDR was
+working over USB on Windows 11 in [#48](https://github.com/Guru-RF/VFO-Knob/issues/48).
 
 ![NO LINK, with the knob's addresses](aethersdr/03-no-link.svg)
 
