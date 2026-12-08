@@ -284,3 +284,67 @@ int flex_list_find(const char *list, const char *name)
     }
     return -1;
 }
+
+/* --- the MIC profile name the configuration page keeps ------------------------ */
+
+bool flex_prof_name_ok(const char *name)
+{
+    if (!name || !name[0]) return false;
+    size_t n = 0;
+    for (const char *p = name; *p; p++, n++) {
+        const unsigned char c = (unsigned char)*p;
+        if (n >= FLEX_PROF_NAME_MAX || c < 0x20 || c > 0x7E || strchr("\"\\|^*=", c)) return false;
+    }
+    return name[0] != ' ' && name[n - 1] != ' ';
+}
+
+/* --- the configuration page's form ------------------------------------------- */
+
+static int hexval(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+int flex_form_field(const char *body, const char *key, char *out, size_t cap)
+{
+    if (out && cap) out[0] = 0;
+    if (!body || !key || !key[0]) return 0;
+    const size_t kl = strlen(key);
+    for (const char *p = body; *p; ) {
+        const size_t l = strcspn(p, "&");
+        if (l > kl && strncmp(p, key, kl) == 0 && p[kl] == '=') {
+            if (!out || !cap) return -1;
+            const char *end = p + l;
+            size_t o = 0;
+            for (const char *v = p + kl + 1; v < end; v++) {
+                int c = (unsigned char)*v;
+                if (c == '+') {
+                    c = ' ';
+                } else if (c == '%') {
+                    const int hi = end - v >= 3 ? hexval(v[1]) : -1;
+                    const int lo = end - v >= 3 ? hexval(v[2]) : -1;
+                    if (hi < 0 || lo < 0 || (hi | lo) == 0) { out[0] = 0; return -1; }
+                    c = hi << 4 | lo;
+                    v += 2;
+                }
+                if (o + 1 >= cap) { out[0] = 0; return -1; }
+                out[o++] = (char)c;
+            }
+            out[o] = 0;
+            return 1;
+        }
+        p += l;
+        if (*p) p++;
+    }
+    return 0;
+}
+
+bool flex_form_only(const char *body, const char *key)
+{
+    if (!body || !key || !key[0]) return false;
+    const size_t kl = strlen(key);
+    return strncmp(body, key, kl) == 0 && body[kl] == '=' && !strchr(body + kl + 1, '&');
+}

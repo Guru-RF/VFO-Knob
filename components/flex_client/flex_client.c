@@ -67,6 +67,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_tls.h"
+#include "flex_mic_web.h"
 #include "flex_parse.h"
 #include "smartlink.h"
 #include "esp_system.h"
@@ -2841,8 +2842,9 @@ esp_err_t radio_found_use(int i)
     return sl_set_active(r.serial);
 }
 
-/* The configuration page's endpoints (webcfg's hook): SmartLink's, and the
- * radios found on the LAN. */
+/* The configuration page's endpoints (webcfg's hook): SmartLink's, the
+ * radios found on the LAN, and the MIC profile name the page keeps (GitHub
+ * #31) -- kept on the knob only: nothing in this file reads it. */
 size_t radio_web_endpoints(const httpd_uri_t **out);
 size_t radio_web_endpoints(const httpd_uri_t **out)
 {
@@ -2854,6 +2856,8 @@ size_t radio_web_endpoints(const httpd_uri_t **out)
         size_t k = sl_web_endpoints(&u);
         for (size_t i = 0; i < k && n < sizeof all / sizeof all[0]; i++) all[n++] = u[i];
         k = disc_web_endpoints(&u);
+        for (size_t i = 0; i < k && n < sizeof all / sizeof all[0]; i++) all[n++] = u[i];
+        k = flex_mic_web_endpoints(&u);
         for (size_t i = 0; i < k && n < sizeof all / sizeof all[0]; i++) all[n++] = u[i];
     }
     *out = all;

@@ -280,6 +280,84 @@ stops a station's transmission when it leaves. As the dial for another station
 it is not — that station is still there — so the radio's transmit time-out is
 the backstop.
 
+## The MIC profile note
+
+The configuration page's **MIC profile note** is a note for you: the name of
+the MIC profile you mean the knob's station to use, kept on the knob and shown
+on the page. It is a note and nothing more. The knob does not select or load a
+MIC profile, and sends the radio nothing about it — no profile command, no
+VOX, DAX or PTT setting, nothing — so the radio's MIC profile, its audio, VOX,
+DAX and PTT stay as they are. A note changes nothing the radio transmits.
+
+As a station of its own, the knob has the MIC profile the radio gives its
+station: SmartSDR keeps one per station since v3.5.8 (FlexRadio's change log,
+SMART-9254). The knob does not choose one, and loads none.
+
+Under **Note for the knob's own station**:
+
+- **No note: the radio's default**, as the knob comes: the knob names none,
+  and its station has what the radio gives it, as before.
+- **A note: a MIC profile's name**: the name of a MIC profile made in
+  SmartSDR, typed under **MIC profile name, as a note**. It takes a name of up
+  to 40 plain ASCII characters, without `"`, `\`, `|`, `^`, `*` or `=`, and
+  not starting or ending with a space; the page says so of another, and keeps
+  the note it had.
+
+**Save note** keeps the note on the knob's SD card with its other settings, so
+it is there after a restart. **No note** and **Save note** clear it.
+
+Why not loaded: FlexRadio's API, as documented, shows nothing of a MIC profile
+before it is loaded, its VOX included, and has no way to load one with VOX kept
+off. A load could turn VOX on for the knob's station, and no check made after
+it could undo a transmission VOX had already started.
+
+**VOX can key the radio.** A MIC profile carries the VOX setting as well as
+the microphone's. With VOX on, sound at the radio's microphone, or DAX audio
+from a computer, keys the transmitter by itself, without PTT from the knob —
+FlexRadio's SmartSDR guide: past the VOX triggering level, "DAX will key the
+radio". The knob does not check a profile's VOX, and does not stop it keying
+the radio: look at its VOX in SmartSDR before a station uses it.
+
+The profiles themselves are SmartSDR's, with these limits on what it can do
+for the knob's station:
+
+- **A profile chosen in SmartSDR is SmartSDR's.** SmartSDR keeps the MIC
+  profile per station: one chosen there is chosen for SmartSDR's own station,
+  not the knob's.
+- **As the dial for another station**, PTT keys that station with its own
+  microphone: its MIC profile is the one in use. Choose it there.
+- **A profile's settings are shared.** Changing them in SmartSDR changes them
+  for every station that uses that profile — the knob's too, if its station
+  has it.
+
+The page has the MIC profile note alone: no transmit or global profile.
+
+### Trying it without transmitting
+
+Checking the note needs no transmission: the knob never sends it to the radio,
+so there is nothing to key for. Leave PTT alone throughout. With VOX on, sound
+at a microphone or DAX audio can key the radio whatever the knob does, so look
+at VOX in SmartSDR before you start.
+
+1. Update the knob (**Check now**, then **Update now**, under **Firmware**) and
+   open its configuration page.
+2. **MIC profile note** shows **No note: the radio's default**.
+3. Choose **A note: a MIC profile's name**, type the name of one of your MIC
+   profiles, and **Save note**. The page says "Note saved", and that nothing is
+   loaded or sent to the radio.
+4. Reload the page, then restart the knob with **Reboot** on its page: the
+   note is still there.
+5. In SmartSDR nothing has changed: no profile loaded; VOX, DAX and the
+   transmit settings as they were.
+6. Type a name with a `*` in it and **Save note**: refused in red. Reload the
+   page: the note as it was.
+7. Choose **No note: the radio's default** and **Save note**: "Note cleared".
+   After **Reboot** there is still no note.
+
+Tell us on [#31](https://github.com/Guru-RF/VFO-Knob/issues/31) what you saw,
+with the knob's firmware version, your radio and its SmartSDR version. No log
+is needed for this.
+
 ## From a computer
 
 With the radio connected, the knob's page opens on the radio's controls, and
@@ -291,6 +369,8 @@ GET /api/radio/set?freq=14074000      Hz, or MHz with a point (14.074)
     ...&ant=3&txant=2                 the antennas, by place in the slice's lists, from 1
 POST /api/radios/switch  to=1         another radio: the knob restarts into it
 GET /api/flexfound                    the FlexRadios heard on the LAN, as JSON
+GET /api/flexprofile                  the MIC profile note kept for the knob's station, as JSON ("" for none: the radio's default)
+POST /api/flexprofile  mic=VFO-Knob   the note kept (empty: cleared), and nothing sent to the radio
 ```
 
 ## A Bluetooth headset

@@ -564,6 +564,38 @@ body.pwforce .wrap>:not(.pwkeep){display:none!important}
      connected to.</p>
 </section>
 
+<section id="fmsec" hidden>
+  <h2>MIC profile note</h2>
+  <p id="fmlead" class="note">A note kept on the knob, for you: the name of the MIC profile
+     you mean this knob&rsquo;s station to use. The knob does not select or load a MIC
+     profile, and sends the radio nothing about it: the radio&rsquo;s MIC profile, its
+     audio, VOX, DAX and PTT stay as they are.</p>
+  <div id="fmwarn" class="warn"><b>VOX can key the radio.</b> A MIC profile can turn VOX on, and
+     with VOX on, sound at the radio&rsquo;s microphone, or DAX audio from a computer,
+     keys the transmitter by itself, without PTT from the knob. The knob does not
+     check a profile&rsquo;s VOX, and does not stop it keying the radio: look at its
+     VOX in SmartSDR before a station uses it.</div>
+  <div class="grid">
+    <div><label for="fmwhich">Note for the knob&rsquo;s own station</label>
+      <select id="fmwhich"><option value="">No note: the radio&rsquo;s default</option>
+        <option value="named">A note: a MIC profile&rsquo;s name</option></select></div>
+    <div id="fmnamebox" hidden><label for="fmname">MIC profile name, as a note</label><input id="fmname"
+         maxlength="40" placeholder="VFO-Knob" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+  </div>
+  <button id="fmsave" type="button">Save note</button>
+  <div id="fmmsg" class="note"></div>
+  <p class="note">No note: the knob names none, and its station has the MIC profile
+     the radio gives it, as before. A note changes none of that: the knob does not load
+     the profile it names, and sends the radio nothing about it. FlexRadio&rsquo;s API,
+     as documented, shows nothing of a MIC profile before it is loaded, its VOX
+     included, and has no way to load one with VOX kept off.</p>
+  <p class="note">SmartSDR keeps a MIC profile per station (v3.5.8 and later): one
+     chosen in SmartSDR is SmartSDR&rsquo;s own station&rsquo;s, not the knob&rsquo;s. When
+     the knob is the dial for another station, that station&rsquo;s MIC profile is the
+     one in use: choose it there. Changing a profile&rsquo;s settings in SmartSDR changes
+     them for every station that uses it.</p>
+</section>
+
 <section id="sdrsec" hidden>
   <h2 id="sdr">Web SDRs</h2>
   <div id="sdrlist"></div>
@@ -1472,7 +1504,7 @@ async function load(){
           : WEBRX ? 'Address (http://\u2026, or https://\u2026)' : 'Host (IP, or a name ending .local)';
   $('rsingle').hidden = LIST || OB; $('obsec').hidden = !OB;
   if (LIST) { $('rlogin').hidden = true; rigsLoad(); }
-  if (flex) { slLoad(); foundLoad(); }
+  if (flex) { slLoad(); foundLoad(); fmLoad(); }
   sdrLoad();
   btLoad();
 }
@@ -1770,6 +1802,30 @@ async function slUse(i){
   say(r.ok?'Switching to '+x.name+' through SmartLink: the knob restarts':await r.text(),r.ok);
   if(r.ok) setTimeout(poll,4000);
 }
+
+/* ---- FlexRadio: the MIC profile note kept for the knob's own station (GitHub #31) ----
+   A note on the knob: it loads no profile and sends the radio nothing about it. */
+async function fmLoad(){
+  let s; try{ const r=await fetch('/api/flexprofile',{cache:'no-store'}); if(!r.ok) return; s=await r.json() }catch(e){ return }
+  $('fmsec').hidden=false; fmShow(s.mic);
+}
+function fmShow(name){
+  $('fmwhich').value=name?'named':''; $('fmname').value=name||''; $('fmnamebox').hidden=!name;
+}
+function fmSay(t,bad){ $('fmmsg').textContent=t; $('fmmsg').style.color=bad?'var(--bad)':'var(--dim)' }
+$('fmwhich').onchange=()=>{ $('fmnamebox').hidden=$('fmwhich').value!=='named'; fmSay('',false) };
+$('fmsave').onclick=async()=>{
+  const named=$('fmwhich').value==='named', name=named?$('fmname').value.trim():'';
+  if(named&&!name){ fmSay('Type the MIC profile\u2019s name for the note, or choose No note.',true); return }
+  fmSay('Saving\u2026',false);
+  try{ const r=await fetch('/api/flexprofile',{method:'POST',body:new URLSearchParams({mic:name})});
+       const s=await r.json().catch(()=>({}));
+       if(!r.ok){ fmSay(s.error||('Not saved ('+r.status+')'),true); return }
+       fmShow(s.mic);
+       fmSay((s.mic?'Note saved: '+s.mic+'. Nothing is loaded or sent to the radio.'
+                   :'Note cleared: no note, the radio\u2019s default as before.')+(s.warn?' '+s.warn+'.':''),!!s.warn) }
+  catch(e){ fmSay('The knob did not answer.',true) }
+};
 
 /* ---- FlexRadio: the radios that announce themselves on this network ---- */
 let FOUND=null, foundTimer=0;

@@ -1,9 +1,18 @@
-/* esp_http_server.h for the PC: the names flex_client.c's web endpoints use,
- * never served here. */
+/* esp_http_server.h for the PC: the names flex_client.c's web endpoints use.
+ * A request is one the harness makes (main.c's web()): its body, read by
+ * httpd_req_recv, and what the handler answers, kept for the checks. */
 #pragma once
 #include <stddef.h>
 #include "esp_err.h"
-typedef struct httpd_req { int unused; } httpd_req_t;
+typedef struct httpd_req {
+    size_t      content_len;
+    void       *user_ctx;
+    const char *fh_body;             /* the PC's: what the request carries... */
+    size_t      fh_off;
+    char        fh_status[40];       /* ...and what is answered: "" is 200 */
+    char        fh_type[40];
+    char        fh_out[8192];
+} httpd_req_t;
 typedef enum { HTTP_GET = 1, HTTP_POST = 3 } httpd_method_t;
 typedef struct {
     const char *uri;

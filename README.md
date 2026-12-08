@@ -432,6 +432,21 @@ network: the configuration page lists every one the knob hears, with **Add**,
 and the swipe up offers those not yet listed — or give the radio's IP address
 there, as for one on another subnet.
 
+The knob's station has the MIC profile the radio gives it. The **MIC
+profile note** on the configuration page keeps the name of a MIC profile made
+in SmartSDR as a note for you — **No note** as it comes. It is only a note:
+the knob selects and loads no profile and sends the radio nothing about it, so
+the radio's MIC profile, its audio, VOX, DAX and PTT stay as they are, and a
+note is no fix for a MIC audio problem. FlexRadio's
+documented API shows nothing of a profile before it is loaded, its VOX
+included, and with VOX on, sound at the radio's microphone or DAX audio keys
+the transmitter without PTT from the knob. SmartSDR keeps the MIC profile per
+station: one chosen there is SmartSDR's own station's. Thanks to
+[@SM0MDG](https://github.com/SM0MDG) for the report and the suggestion
+([#31](https://github.com/Guru-RF/VFO-Knob/issues/31)). See [the FlexRadio
+guide](docs/multiflex.md#the-mic-profile-note), which also says how to try it
+without transmitting.
+
 ### SmartLink
 
 A radio away from home is reached through FlexRadio's own service, as SmartSDR
@@ -1268,10 +1283,14 @@ puts it on the LAN for a knob.
 
 `tools/mock_flex.py` is a FlexRadio — its API on 4992 with memories and a
 slice's antennas, and its discovery broadcast — that never transmits, and
-says where the slice would after each command. `make -C tools/flexhost test`
+says where the slice would after each command; a `profile`, `info`,
+`transmit set` or `mic` command it refuses, loudly. `make -C tools/flexhost test`
 runs the multiflex firmware's client (`components/flex_client`) on the PC
-against it; `make -C tools/lvhost slab-check` the face's slab, its taps and
-holds, with the glass losing the finger.
+against it — the MIC profile note the page keeps among it, never a word of it
+to the radio; `flex_web` (`ctest -L mock`) that note's endpoint behind the
+page's login, and its section of the page in Chromium; `make -C tools/lvhost
+slab-check` the face's slab, its taps and holds, with the glass losing the
+finger.
 
 The companion firmware for the second chip is its own project (target
 `esp32`), reached over the USB-C the other way round. A knob's second chip
