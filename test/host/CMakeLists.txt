@@ -665,6 +665,29 @@ if(KIWI_TLS)
                           Threads::Threads)
     target_compile_options(wsdr_web_host PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
                            -Wno-format-truncation)
+    # ...and the multiflex firmware's, for the MIC profile name its page
+    # keeps (flex_web.py): webcfg with components/flex_client's
+    # flex_mic_web.c behind its login, and no radio (flex_web_host.c).
+    add_executable(flex_web_host
+        src/flex_web_host.c
+        src/web_stubs.c
+        shim/shim.c
+        shim/shim_httpd.c
+        ${_pages}
+        ${CMP}/webcfg/webcfg.c
+        ${CMP}/radio/radio_found.c
+        ${CMP}/flex_client/flex_mic_web.c
+        ${CMP}/flex_client/flex_parse.c
+        ${KIWI_TLS_SRCS})
+    target_include_directories(flex_web_host PRIVATE shim ${CMP}/flex_client ${KIWI}
+                               ${CMP}/net_prov/include ${CMP}/radio/include ${CMP}/webcfg/include
+                               ${CMP}/ota/include ${CMP}/bt_link/include ${CMP}/ui/include ${CMP}/usb_net/include
+                               ${CMP}/audio/include ${CMP}/board/include ${CMP}/netlog/include
+                               ${CMP}/wallclock/include)
+    target_compile_definitions(flex_web_host PRIVATE _GNU_SOURCE KIWI_RTC_SHIM VFO_RADIO_MULTIFLEX=1)
+    target_link_libraries(flex_web_host PRIVATE kiwi_proto vfo_core ${KIWI_TLS_LIBS} Threads::Threads)
+    target_compile_options(flex_web_host PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
+                           -Wno-format-truncation)
 endif()
 
 find_package(Python3 COMPONENTS Interpreter)
@@ -757,6 +780,17 @@ if(Python3_FOUND)
                          --host $<TARGET_FILE:wsdr_web_host>
                          --mock ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mock_wsdr.py)
         set_tests_properties(wsdr_web PROPERTIES TIMEOUT 600 LABELS mock SKIP_RETURN_CODE 77)
+    endif()
+    # ...and the multiflex firmware's MIC profile name (GitHub #31): its
+    # endpoint behind the page's login, what it keeps and refuses, kept over
+    # a restart; the page's section and its VOX warning, another firmware's
+    # page without either -- and the radio called for none of it. Without a
+    # Chromium, the endpoint alone.
+    if(TARGET flex_web_host)
+        add_test(NAME flex_web
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/flex_web.py
+                         --host $<TARGET_FILE:flex_web_host> --other-host $<TARGET_FILE:owrx_web_host>)
+        set_tests_properties(flex_web PROPERTIES TIMEOUT 600 LABELS mock)
     endif()
     # ...and the three again with every receiver behind TLS, as one behind
     # the kiwisdr.com proxy or Cloudflare is reached: the owners' limits as

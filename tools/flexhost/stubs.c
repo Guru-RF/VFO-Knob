@@ -301,7 +301,22 @@ bool sl_get(int i, sl_radio_t *out) { (void)i; (void)out; return false; }
 void sl_active(char *serial, size_t cap) { if (cap) serial[0] = 0; }
 esp_err_t sl_set_active(const char *serial) { (void)serial; return ESP_OK; }
 esp_err_t sl_open(uint16_t udp_port, sl_link_t *out, char *why, size_t cap) { (void)udp_port; (void)out; snprintf(why, cap, "no"); return ESP_FAIL; }
-size_t sl_web_endpoints(const httpd_uri_t **out) { *out = NULL; return 0; }
+/* SmartLink's page endpoints and discovery's (below), stood in for: as many
+ * as smartlink.c and discovery.c give webcfg -- 4 and 1 -- so the flex
+ * client's radio_web_endpoints() composes the firmware's count, and the MIC
+ * profile note's two must fit beside them. Never called here. */
+static esp_err_t not_here(httpd_req_t *r) { (void)r; return ESP_FAIL; }
+size_t sl_web_endpoints(const httpd_uri_t **out)
+{
+    static const httpd_uri_t U[] = {
+        { .uri = "/api/smartlink",        .method = HTTP_GET,  .handler = not_here },
+        { .uri = "/api/smartlink",        .method = HTTP_POST, .handler = not_here },
+        { .uri = "/api/smartlink/login",  .method = HTTP_POST, .handler = not_here },
+        { .uri = "/api/smartlink/logout", .method = HTTP_POST, .handler = not_here },
+    };
+    *out = U;
+    return sizeof U / sizeof U[0];
+}
 
 /* ---- discovery: tried separately */
 void disc_start(void) {}
@@ -310,7 +325,14 @@ bool disc_lan_get(int i, flex_disc_t *out) { (void)i; (void)out; return false; }
 bool disc_lan_name(int i, char *name, size_t cap) { (void)i; if (cap) name[0] = 0; return false; }
 esp_err_t disc_lan_use(int i) { (void)i; return ESP_FAIL; }
 void disc_news(void) {}
-size_t disc_web_endpoints(const httpd_uri_t **out) { *out = NULL; return 0; }
+size_t disc_web_endpoints(const httpd_uri_t **out)
+{
+    static const httpd_uri_t U[] = {
+        { .uri = "/api/flexfound", .method = HTTP_GET, .handler = not_here },
+    };
+    *out = U;
+    return sizeof U / sizeof U[0];
+}
 
 /* ------------------------------------------------------------- kvstore */
 /* The knob's settings store (components/kvstore), on the NVS stand-in above:
@@ -324,3 +346,33 @@ void      kv_edit_begin(kv_handle_t h) { (void)h; }
 void      kv_edit_end(kv_handle_t h) { (void)h; }
 esp_err_t kv_commit(kv_handle_t h) { (void)h; return ESP_OK; }
 esp_err_t kv_commit_now(kv_handle_t h) { (void)h; return ESP_OK; }
+esp_err_t kv_erase_key(kv_handle_t h, const char *key) { (void)h; return nvs_erase_key(1, key); }
+/* Written and read back -- or, with FLEXHOST_KV_UNSAVED set, taken by no
+ * medium (a card that failed), as kvstore says it: ESP_FAIL. */
+esp_err_t kv_commit_wait(kv_handle_t h, uint32_t ms)
+{
+    (void)h; (void)ms;
+    return getenv("FLEXHOST_KV_UNSAVED") ? ESP_FAIL : ESP_OK;
+}
+
+/* ------------------------------------------------------------- web server */
+/* A handler's answer, kept in its request for main.c's checks. */
+int httpd_req_recv(httpd_req_t *r, char *buf, size_t len)
+{
+    const size_t left = r->content_len - r->fh_off;
+    const size_t n = len < left ? len : left;
+    if (!n) return 0;
+    memcpy(buf, r->fh_body + r->fh_off, n);
+    r->fh_off += n;
+    return (int)n;
+}
+esp_err_t httpd_resp_set_status(httpd_req_t *r, const char *s) { snprintf(r->fh_status, sizeof r->fh_status, "%s", s); return ESP_OK; }
+esp_err_t httpd_resp_set_type(httpd_req_t *r, const char *t) { snprintf(r->fh_type, sizeof r->fh_type, "%s", t); return ESP_OK; }
+esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *k, const char *v) { (void)r; (void)k; (void)v; return ESP_OK; }
+esp_err_t httpd_resp_sendstr(httpd_req_t *r, const char *s) { snprintf(r->fh_out, sizeof r->fh_out, "%s", s ? s : ""); return ESP_OK; }
+esp_err_t httpd_resp_send_500(httpd_req_t *r) { return httpd_resp_set_status(r, "500 Internal Server Error"); }
+esp_err_t httpd_resp_send_err(httpd_req_t *r, int code, const char *msg)
+{
+    snprintf(r->fh_status, sizeof r->fh_status, "%d", code);
+    return httpd_resp_sendstr(r, msg);
+}

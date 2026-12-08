@@ -82,4 +82,27 @@ int  flex_mem_on(const flex_mem_t *list, int n, int64_t hz, int32_t tol);
 int  flex_list_count(const char *list);
 int  flex_list_find(const char *list, const char *name);
 
+/* --- the MIC profile name the configuration page keeps ------------------------
+ * For the knob's own station (GitHub #31): kept on the knob and shown on its
+ * page, and never sent to the radio -- the knob loads no profile. */
+#define FLEX_PROF_NAME_MAX 40           /* characters, without the NUL */
+
+/* A name a FlexRadio profile can have, as SmartSDR's clients quote it: 1 to
+ * FLEX_PROF_NAME_MAX printable ASCII characters, neither starting nor ending
+ * with a space, and none of " \ | ^ * = -- the quotes around a name, the
+ * API's separators, the caret between names in a list, the star of unsaved
+ * changes, the equals sign that FlexLib splits a profile status at. */
+bool flex_prof_name_ok(const char *name);
+
+/* --- the configuration page's form -------------------------------------------
+ * One field of an application/x-www-form-urlencoded body, decoded: '+' a
+ * space, %XX its byte. 1 when it is there, whole in out; 0 when the key is
+ * absent; -1 when it is there but unusable -- a %-escape broken, a byte that
+ * decodes to NUL, a value that does not fit whole: never cut short. Out is
+ * "" but for 1. */
+int  flex_form_field(const char *body, const char *key, char *out, size_t cap);
+/* Whether body is that one field and nothing else: "key=..." with no other
+ * field beside it, not even an empty one, and no second key=. */
+bool flex_form_only(const char *body, const char *key);
+
 #endif /* FLEX_PARSE_H */

@@ -1,4 +1,5 @@
-/* What webcfg.c asks of the rest of the knob, for owrx_web_host: the parts
+/* What webcfg.c asks of the rest of the knob, for owrx_web_host (and
+ * wsdr_web_host, flex_web_host): the parts
  * the configuration and radio pages only read or pass on -- OTA, the
  * Bluetooth chip, the face, the board, WiFi, the knob's own settings -- as
  * a new knob has them, doing nothing. The receivers' list and the receiver
@@ -122,6 +123,8 @@ bool net_prov_take_once(const char *key) { (void)key; return false; }
 
 #if VFO_RADIO_WEBSDR
 const char *ota_radio(void) { return "websdr"; }
+#elif VFO_RADIO_MULTIFLEX
+const char *ota_radio(void) { return "multiflex"; }
 #else
 const char *ota_radio(void) { return "owrx"; }
 #endif
@@ -199,6 +202,8 @@ const esp_app_desc_t *esp_app_get_description(void)
 {
 #if VFO_RADIO_WEBSDR
     static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-websdr",
+#elif VFO_RADIO_MULTIFLEX
+    static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-multiflex",
 #else
     static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-owrx",
 #endif

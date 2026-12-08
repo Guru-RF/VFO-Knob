@@ -1,7 +1,8 @@
 /* The FlexRadio API's parsing (components/flex_client/flex_parse.c): the
- * discovery broadcast, the memory statuses, the slice's antenna lists. The
- * lines are what a FLEX-6600 on SmartSDR 4.2.20 sent the knob's probes (the
- * slice), and what FlexLib and AetherSDR read (memories, discovery). */
+ * discovery broadcast, the memory statuses, the slice's antenna lists; and
+ * the configuration page's MIC profile name and form. The lines are what a
+ * FLEX-6600 on SmartSDR 4.2.20 sent the knob's probes (the slice), and what
+ * FlexLib and AetherSDR read (memories, discovery). */
 #include "tiny.h"
 #include "flex_parse.h"
 
@@ -261,6 +262,118 @@ static void test_slice(void)
     CHECK_EQ(flex_list_find("", "ANT1"), -1);
 }
 
+/* The MIC profile name the configuration page keeps: one a FlexRadio profile
+ * can have, as SmartSDR's clients quote it -- the knob keeps it, and sends it
+ * nowhere. */
+static void test_profile_names(void)
+{
+    CASE("profile names");
+    CHECK(flex_prof_name_ok("VFO-Knob"));
+    CHECK(flex_prof_name_ok("Default FHM-1"));
+    CHECK(flex_prof_name_ok("A"));
+    CHECK(flex_prof_name_ok("Knob (remote) 2.0"));
+    CHECK(flex_prof_name_ok("Desk #1, mic+EQ: 'warm' & low ~100%"));
+    char forty[FLEX_PROF_NAME_MAX + 2];
+    memset(forty, 'x', sizeof forty);
+    forty[FLEX_PROF_NAME_MAX] = 0;
+    CHECK(flex_prof_name_ok(forty));
+    forty[FLEX_PROF_NAME_MAX] = 'x';
+    forty[FLEX_PROF_NAME_MAX + 1] = 0;
+    CHECK(!flex_prof_name_ok(forty));                   /* one too many */
+    CHECK(!flex_prof_name_ok(NULL));
+    CHECK(!flex_prof_name_ok(""));
+    CHECK(!flex_prof_name_ok(" Knob"));
+    CHECK(!flex_prof_name_ok("Knob "));
+    CHECK(!flex_prof_name_ok(" "));
+    CHECK(!flex_prof_name_ok("Kn\"ob"));                /* would end the quotes */
+    CHECK(!flex_prof_name_ok("Kn\\ob"));
+    CHECK(!flex_prof_name_ok("Kn|ob"));                 /* the API's separator */
+    CHECK(!flex_prof_name_ok("Kn^ob"));                 /* a list's */
+    CHECK(!flex_prof_name_ok("Knob*"));                 /* unsaved changes */
+    CHECK(!flex_prof_name_ok("a=b"));                   /* FlexLib splits at it */
+    CHECK(!flex_prof_name_ok("Kn\tob"));
+    CHECK(!flex_prof_name_ok("Kn\nob"));
+    CHECK(!flex_prof_name_ok("Kn\rob"));
+    CHECK(!flex_prof_name_ok("Kn\x7fob"));              /* the API's space */
+    CHECK(!flex_prof_name_ok("Caf\xc3\xa9"));           /* not ASCII */
+}
+
+static void test_form(void)
+{
+    CASE("form fields");
+    char o[16];
+    CHECK_EQ(flex_form_field("mic=VFO-Knob&tx=", "mic", o, sizeof o), 1);
+    CHECK_STR(o, "VFO-Knob");
+    CHECK_EQ(flex_form_field("mic=VFO-Knob&tx=", "tx", o, sizeof o), 1);
+    CHECK_STR(o, "");                                   /* there, and empty */
+    CHECK_EQ(flex_form_field("mic=Default+FHM-1", "mic", o, sizeof o), 1);
+    CHECK_STR(o, "Default FHM-1");
+    CHECK_EQ(flex_form_field("mic=Default%20FHM%2d1", "mic", o, sizeof o), 1);
+    CHECK_STR(o, "Default FHM-1");
+    CHECK_EQ(flex_form_field("a=1&mic=a%2Bb&z=2", "mic", o, sizeof o), 1);
+    CHECK_STR(o, "a+b");
+    CHECK_EQ(flex_form_field("mic=Caf%C3%A9", "mic", o, sizeof o), 1);
+    CHECK_STR(o, "Caf\xc3\xa9");                        /* decoded; the name check refuses it */
+    CHECK_EQ(flex_form_field("mic=A&mic=B", "mic", o, sizeof o), 1);
+    CHECK_STR(o, "A");                                  /* the first */
+    CHECK_EQ(flex_form_field("mic&tx=B", "tx", o, sizeof o), 1);
+    CHECK_STR(o, "B");
+    /* Absent: 0, and nothing in out. */
+    strcpy(o, "was");
+    CHECK_EQ(flex_form_field("mic&tx=B", "mic", o, sizeof o), 0);
+    CHECK_STR(o, "");
+    CHECK_EQ(flex_form_field("micro=1", "mic", o, sizeof o), 0);
+    CHECK_EQ(flex_form_field("xmic=1", "mic", o, sizeof o), 0);
+    CHECK_EQ(flex_form_field("", "mic", o, sizeof o), 0);
+    CHECK_EQ(flex_form_field(NULL, "mic", o, sizeof o), 0);
+    CHECK_EQ(flex_form_field("mic=1", "", o, sizeof o), 0);
+    /* There, but broken: -1, and nothing in out. */
+    strcpy(o, "was");
+    CHECK_EQ(flex_form_field("mic=%2", "mic", o, sizeof o), -1);
+    CHECK_STR(o, "");
+    CHECK_EQ(flex_form_field("mic=%", "mic", o, sizeof o), -1);
+    CHECK_EQ(flex_form_field("mic=%G1", "mic", o, sizeof o), -1);
+    CHECK_EQ(flex_form_field("mic=%2&tx=1", "mic", o, sizeof o), -1);   /* not past its own end */
+    strcpy(o, "was");
+    CHECK_EQ(flex_form_field("mic=a%00b", "mic", o, sizeof o), -1);
+    CHECK_STR(o, "");
+    /* Whole, or not at all: 15 characters fit 16 bytes, 16 do not. */
+    CHECK_EQ(flex_form_field("mic=123456789012345", "mic", o, sizeof o), 1);
+    CHECK_STR(o, "123456789012345");
+    CHECK_EQ(flex_form_field("mic=1234567890123456", "mic", o, sizeof o), -1);
+    CHECK_STR(o, "");
+    CHECK_EQ(flex_form_field("mic=12345678901234%41", "mic", o, sizeof o), 1);
+    CHECK_STR(o, "12345678901234A");
+    CHECK_EQ(flex_form_field("mic=A", "mic", o, 1), -1);
+    CHECK_EQ(flex_form_field("mic=A", "mic", NULL, 0), -1);
+    CHECK_EQ(flex_form_field("tx=A", "mic", NULL, 0), 0);
+}
+
+/* The page's POST is one field and nothing beside it: mic=, the MIC profile
+ * preferred -- never a transmit or a global profile, nor a second mic=. */
+static void test_form_only(void)
+{
+    CASE("form: mic= alone");
+    CHECK(flex_form_only("mic=VFO-Knob", "mic"));
+    CHECK(flex_form_only("mic=", "mic"));                 /* the radio's default */
+    CHECK(flex_form_only("mic=Default+FHM-1", "mic"));
+    CHECK(flex_form_only("mic=a%26tx%3Db", "mic"));       /* an escaped & is the name's */
+    CHECK(!flex_form_only("mic=a&tx=b", "mic"));
+    CHECK(!flex_form_only("tx=b&mic=a", "mic"));
+    CHECK(!flex_form_only("tx=VFO-Knob", "mic"));
+    CHECK(!flex_form_only("global=Contest", "mic"));
+    CHECK(!flex_form_only("mic=a&mic=b", "mic"));
+    CHECK(!flex_form_only("mic=a&", "mic"));
+    CHECK(!flex_form_only("&mic=a", "mic"));
+    CHECK(!flex_form_only("mic", "mic"));
+    CHECK(!flex_form_only("micro=1", "mic"));
+    CHECK(!flex_form_only("Mic=a", "mic"));
+    CHECK(!flex_form_only("", "mic"));
+    CHECK(!flex_form_only(NULL, "mic"));
+    CHECK(!flex_form_only("mic=a", ""));
+    CHECK(!flex_form_only("mic=a", NULL));
+}
+
 /* Anything at all off the network: no read or write out of bounds (the
  * sanitizers watch), no value unterminated. */
 static void test_fuzz(void)
@@ -272,6 +385,7 @@ static void test_fuzz(void)
     static const char *const WORDS[] = {
         "serial=", "model=", "ip=", "port=", "nickname=", "memory ", "freq=", "name=",
         "repeater=", "tone_value=", "removed", "in_use=0", "=", " ", "\x7f", ",", "1.2.3.4",
+        "VFO-Knob", "mic=", "tx=", "%", "%4", "&", "+",
     };
     for (int round = 0; round < 20000; round++) {
         size_t n = 0;
@@ -303,6 +417,11 @@ static void test_fuzz(void)
         CHECK(memchr(m.name, 0, sizeof m.name) && memchr(m.mode, 0, sizeof m.mode));
         (void)flex_list_count(s);
         (void)flex_list_find(s, "ANT1");
+        char f[24];
+        if (flex_form_field(s, "mic", f, sizeof f) == 1) CHECK(memchr(f, 0, sizeof f) != NULL);
+        else CHECK(f[0] == 0);
+        if (flex_form_only(s, "mic")) CHECK(strncmp(s, "mic=", 4) == 0 && !strchr(s, '&'));
+        if (flex_prof_name_ok(s)) CHECK(strlen(s) <= FLEX_PROF_NAME_MAX);
     }
 }
 
@@ -311,5 +430,8 @@ T_MAIN({
     test_memories();
     test_memory_list();
     test_slice();
+    test_profile_names();
+    test_form();
+    test_form_only();
     test_fuzz();
 })

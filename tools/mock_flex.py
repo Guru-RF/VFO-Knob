@@ -23,6 +23,23 @@ Faults, for the paths the real radio does not take every day:
                         the memory from its own list
     --change-after S    S seconds in, a memory renamed, one added, one removed
 
+The station's MIC profile (GitHub #31): the knob keeps the name its page
+sets, and says nothing to the radio about it. Whatever would change what the
+radio transmits with, or ask after it -- `profile ...` of any kind, `info`
+(the radio's particulars, its SmartSDR among them), `transmit set ...` (VOX,
+DAX, transmit inhibit and the rest), `mic ...` -- is refused, loudly ("!!!").
+    --profile-status    the radio says its MIC profiles unasked, as after
+                        another station's load: `profile mic list=` and
+                        `profile mic current=`, and current= again 2 s on
+    --air-on-connect S  another station on the air S seconds from `sub tx all`
+    --drop-after S      S seconds in, the knob's connection dropped, once
+    --station           a SmartSDR station on the radio, owning the slice:
+                        for a knob that dials for it
+    --fw-version V      the software_ver its answer to `info` would carry
+                        (4.2.20.41343); none: no software_ver; silent: no
+                        answer at all -- an old radio, or one that does not
+                        say, for a knob that must not ask
+
 As a FLEX-6600 does (AetherSDR #1871), `memory apply` sets the slice's
 repeater direction, offset and tone but leaves tx_offset_freq -- what moves
 the transmitter -- as it was: a client sets that itself. Every change to it
@@ -58,6 +75,11 @@ SLICE = {
 }
 
 DEL = "\x7f"                       # the API's space
+
+# The radio's MIC profiles, for --profile-status: what it says, unasked.
+MIC_PROFILES = ["Default", "Default FHM-1", "VFO-Knob"]
+STATION = 0x31CE0037               # --station's, and its id
+STATION_ID = "11111111-2222-4333-8444-555555555555"
 
 
 def mem(idx, freq, name, mode, lo, hi, group="", repeater="SIMPLEX", offset="0.000000",
@@ -113,7 +135,8 @@ def to_all(obj, exclude=None):
 
 def slice_status(keys=None):
     d = SLICE if keys is None else {k: SLICE[k] for k in keys}
-    return f"slice 0 client_handle=0x{HANDLE0:08X} " + kvline(d)
+    owner = STATION if ARGS.station else HANDLE0
+    return f"slice 0 client_handle=0x{owner:08X} " + kvline(d)
 
 
 def memory_status(m):
@@ -165,6 +188,43 @@ def apply_memory(c, h, seq, idx):
                              "fm_repeater_offset_freq", "fm_tone_mode", "fm_tone_value"]))
 
 
+def info(c, h, seq):
+    """`info`, which the knob never sends: answered as a radio would -- its
+    software_ver as --fw-version says -- and flagged."""
+    v = ARGS.fw_version
+    log(f"!!! 'info': the knob asked the radio's particulars (software_ver {v})")
+    if v == "silent":
+        return
+    pairs = ['model="FLEX-6600"', 'chassis_serial="1919-1212-6600-0001"', 'name="Mock Flex"',
+             'gps="Not Present"', "atu_present=0", "num_scu=2", "num_slice=4", "num_tx=1"]
+    if v != "none":
+        pairs.append(f"software_ver={v}")
+    send(c, f"R{seq}|0|" + ",".join(pairs))
+
+
+def forbidden(w):
+    """What the knob must never send about its MIC profile: why, or None."""
+    if w[0] == "profile":
+        return "a profile command"
+    if w[:2] == ["transmit", "set"]:
+        return "a transmit setting (VOX, DAX, inhibit, ...)"
+    if w[0] == "mic":
+        return "a microphone setting"
+    return None
+
+
+def profile_status(c, h):
+    """--profile-status: the radio's MIC profiles, said unasked."""
+    status(c, h, "profile mic list=" + "".join(n + "^" for n in MIC_PROFILES))
+    status(c, h, "profile mic current=Default")
+    log("profile mic list= and current=Default said, unasked (--profile-status)")
+
+    def later():
+        status(c, h, "profile mic current=VFO-Knob")
+        log("profile mic current=VFO-Knob said, unasked (--profile-status)")
+    threading.Timer(2.0, later).start()
+
+
 def command(c, h, seq, cmd):
     w = cmd.split()
     ok = f"R{seq}|0|"
@@ -175,9 +235,21 @@ def command(c, h, seq, cmd):
         send(c, f"R{seq}|50000016|mock: never transmits")
     elif cmd == "ping":
         send(c, ok)
+    elif cmd == "info":
+        info(c, h, seq)
+    elif forbidden(w):
+        log(f"!!! '{cmd}': {forbidden(w)} -- refused")
+        send(c, f"R{seq}|50000016|mock: not for the knob")
     elif cmd.startswith("client gui"):
         send(c, ok + (w[2] if len(w) > 2 else "00000000-0000-4000-8000-000000000000"))
+        # The first station's connection, not a port probe's, dropped once.
+        if ARGS.drop_after and not getattr(command, "dropping", False):
+            command.dropping = True
+            threading.Timer(ARGS.drop_after, drop, (c,)).start()
     elif cmd == "sub client all":
+        if ARGS.station:
+            status(c, h, f"client 0x{STATION:08X} connected local_ptt=1 client_id={STATION_ID} "
+                         f"program=SmartSDR-Win station=thinkstation")
         send(c, ok)
     elif cmd == "sub slice all":
         send(c, ok)
@@ -189,7 +261,15 @@ def command(c, h, seq, cmd):
                      f"ant_list=ANT1,ANT2,RX_A,RX_B,XVTA,XVTB")
     elif cmd == "sub tx all":
         send(c, ok)
-        status(c, h, "interlock state=READY tx_allowed=1 reason= source= tx_client_handle=0x00000000")
+        # The interlock as it is: another station's over, when there is one.
+        if ARGS.air_on_connect and not getattr(command, "aired", False):
+            command.aired = True
+            on_the_air(c, h, True)
+            threading.Timer(ARGS.air_on_connect, on_the_air, (c, h, False)).start()
+        else:
+            status(c, h, "interlock state=READY tx_allowed=1 reason= source= tx_client_handle=0x00000000")
+        if ARGS.profile_status:
+            profile_status(c, h)
     elif cmd == "sub meter all":
         send(c, ok)
         status(c, h, "meter 1.src=SLC#1.num=0#1.nam=LEVEL#1.unit=dBm#1.low=-150.0#1.hi=20.0")
@@ -275,6 +355,14 @@ def client_thread(c, addr):
     log(f"client {addr[0]}:{addr[1]} gone")
 
 
+def drop(c):
+    log("dropped the knob's connection (--drop-after)")
+    try:
+        c.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
 def discovery_packet(host, port):
     """A VITA-49 extension-data packet with a stream id and a class id --
     FlexRadio's OUI, packet class 0xFFFF -- and the radio's key=value text,
@@ -333,6 +421,11 @@ def main():
     p.add_argument("--air-on-apply", action="store_true")
     p.add_argument("--quiet-apply", action="store_true")
     p.add_argument("--change-after", type=float, default=0)
+    p.add_argument("--profile-status", action="store_true")
+    p.add_argument("--air-on-connect", type=float, default=0)
+    p.add_argument("--drop-after", type=float, default=0)
+    p.add_argument("--station", action="store_true")
+    p.add_argument("--fw-version", default="4.2.20.41343")
     ARGS = p.parse_args()
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
