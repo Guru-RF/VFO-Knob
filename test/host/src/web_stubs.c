@@ -150,6 +150,17 @@ void ota_companion_offer(ota_comp_offer_t *out) { memset(out, 0, sizeof *out); }
 
 /* ------------------------------------------------- no second chip */
 
+/* ...unless a page test asks for one (bt_web.py): with VFO_STUB_BT_NAME, a
+ * second chip that answers, a headset of that name connected to it, at a
+ * made-up, locally administered address; with VFO_STUB_BT_OLD=1 too, that
+ * chip's firmware from before a speaker-mic's PTT keys. A speaker-mic's
+ * choice is kept here, as bt_link.c keeps it, until the host stops. */
+static const uint8_t stub_hs_bda[6] = { 0x02, 0x00, 0x00, 0x00, 0x54, 0x01 };
+static bt_link_ptt_keys_t stub_pk;
+
+static bool stub_chip(void) { return getenv("VFO_STUB_BT_NAME") != NULL; }
+static bool stub_chip_old(void) { return stub_chip() && getenv("VFO_STUB_BT_OLD") != NULL; }
+
 int bt_level_default(uint8_t kind) { (void)kind; return 0; }
 bool bt_level_ok(long db) { (void)db; return false; }
 int bt_link_battery(void) { return -1; }
@@ -163,11 +174,37 @@ int bt_link_known(bt_known_rec_t *out, int max) { (void)out; (void)max; return 0
 int bt_link_level(const uint8_t bda[6], uint8_t kind, bool *own) { (void)bda; (void)kind; if (own) *own = false; return 0; }
 void bt_link_scan(uint8_t seconds) { (void)seconds; }
 void bt_link_set_boom_ptt(bool on) { (void)on; }
+void bt_link_ptt_keys(bt_link_ptt_keys_t *out)
+{
+    *out          = stub_pk;
+    out->firmware = BT_LINK_PTT_KEYS;
+    out->chip     = stub_chip() && !stub_chip_old();
+}
+void bt_link_set_ptt_keys(const uint8_t bda[6], bool on)
+{
+    memset(&stub_pk, 0, sizeof stub_pk);
+    stub_pk.on = on && bda;
+    if (stub_pk.on) memcpy(stub_pk.bda, bda, 6);
+}
 bool bt_link_set_kind(const uint8_t bda[6], uint8_t kind) { (void)bda; (void)kind; return false; }
 bool bt_link_set_level(const uint8_t bda[6], int db) { (void)bda; (void)db; return false; }
 uint32_t bt_link_speaker_delay_ms(void) { return 0; }
 uint8_t bt_link_speaker_volume(void) { return 0; }
-void bt_link_status(bt_link_status_t *out) { memset(out, 0, sizeof *out); }
+void bt_link_status(bt_link_status_t *out)
+{
+    memset(out, 0, sizeof *out);
+    if (!stub_chip()) return;
+    out->companion = true;
+    snprintf(out->version, sizeof out->version, "%s", stub_chip_old() ? "v0.0.0-stub-old" : "v0.0.0-stub");
+    out->proto    = stub_chip_old() ? 6 : BTL_PROTO;
+    out->flags    = BTL_HELLO_SPEAKERS | BTL_HELLO_AV_VOLUME | (stub_chip_old() ? 0 : BTL_HELLO_PTT_KEYS);
+    out->hs.link  = BTL_LINK_CONNECTED;
+    out->hs.audio = BTL_AUDIO_MSBC_16K;
+    memcpy(out->hs.bda, stub_hs_bda, 6);
+    snprintf(out->hs.name, sizeof out->hs.name, "%s", getenv("VFO_STUB_BT_NAME"));
+    out->hs.kind = BTL_KIND_HEADSET;
+    out->hs.spk = out->hs.mic = 12;
+}
 bool bt_link_update_blocked(const uint8_t sha[8], char *why, size_t cap) { (void)sha; if (cap) why[0] = 0; return false; }
 bool bt_link_update_holding(void) { return false; }
 esp_err_t bt_link_update_start(uint8_t *img, size_t len, const uint8_t sha256[32], bool forced)

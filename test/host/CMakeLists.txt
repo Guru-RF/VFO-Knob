@@ -195,6 +195,18 @@ target_link_libraries(test_bt_known PRIVATE bt_known)
 target_compile_options(test_bt_known PRIVATE -Wall -Wextra)
 add_test(NAME test_bt_known COMMAND test_bt_known)
 
+# A speaker-mic's PTT keys (components/bt_link/bt_pttkeys.c, and the
+# companion's half in bt_pttkeys.h; GitHub #54): pure C -- off until chosen,
+# one device only, a press begun by its own key and never by a heartbeat,
+# and every way one ends -- on made-up sequences of what others measured.
+add_library(bt_pttkeys STATIC ${BTLINK}/bt_pttkeys.c)
+target_include_directories(bt_pttkeys PUBLIC ${BTLINK}/include)
+target_compile_options(bt_pttkeys PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_executable(test_bt_pttkeys src/test_bt_pttkeys.c)
+target_link_libraries(test_bt_pttkeys PRIVATE bt_pttkeys)
+target_compile_options(test_bt_pttkeys PRIVATE -Wall -Wextra)
+add_test(NAME test_bt_pttkeys COMMAND test_bt_pttkeys)
+
 # A radio's byte stream between the two chips
 # (components/bt_link/include/bt_link_stream.h, both chips' code): every byte
 # once and in order through a wire that loses, doubles and delays frames,
@@ -791,6 +803,17 @@ if(Python3_FOUND)
                  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/flex_web.py
                          --host $<TARGET_FILE:flex_web_host> --other-host $<TARGET_FILE:owrx_web_host>)
         set_tests_properties(flex_web PROPERTIES TIMEOUT 600 LABELS mock)
+    endif()
+    # ...and a speaker-mic's PTT keys (GitHub #54): /api/bt's ptt_keys and
+    # do=pttkeys behind the login, what a firmware or second chip without
+    # them refuses; the page's option, offered for a KST_ headset alone,
+    # ticked and unticked -- with web_stubs.c's second chip standing in
+    # (VFO_STUB_BT_NAME). Without a Chromium, the endpoint alone.
+    if(TARGET flex_web_host AND TARGET owrx_web_host)
+        add_test(NAME bt_web
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/bt_web.py
+                         --host $<TARGET_FILE:flex_web_host> --other-host $<TARGET_FILE:owrx_web_host>)
+        set_tests_properties(bt_web PROPERTIES TIMEOUT 300 LABELS mock)
     endif()
     # ...and the three again with every receiver behind TLS, as one behind
     # the kiwisdr.com proxy or Cloudflare is reached: the owners' limits as

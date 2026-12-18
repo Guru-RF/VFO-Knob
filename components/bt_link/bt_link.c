@@ -8,6 +8,7 @@
 #include "audio_out.h"
 #include "board_pins.h"
 #include "bt_level.h"
+#include "bt_pttkeys.h"
 #include "driver/uart.h"
 #include "esp_attr.h"
 #include "esp_check.h"
@@ -47,6 +48,11 @@ static volatile bool     s_av_full;     /* ...and its own volume is the knob's V
 static volatile uint8_t  s_av_at = 0xFF; /* ...where it says it plays, 0-127 (0xFF unsaid) */
 static volatile bool     s_mic;         /* keyed: the companion sends the microphone */
 static volatile bool     s_boom;        /* the boom arm is the PTT */
+/* A speaker-mic's PTT keys (bt_pttkeys.h): the page's choice, and the press
+ * held -- s_lock's. The choice goes to a companion that takes it after each
+ * hello, as it changes, and every 5 s (pk_send). */
+static bt_pttkeys_t      s_pk;
+static uint32_t          s_pk_presses;
 /* The headset's audio -- or the speaker's: open whenever it is connected, as
  * a radio's audio never stops, or, on the telephone, only while it says: its
  * calls; on the clock, its alarms ringing. */
@@ -214,10 +220,30 @@ static void send_audio(void)
 }
 
 static void radio_push(void);
+static esp_err_t save_blob(const char *key, const void *blob, size_t len);
+
+/* The speaker-mic's PTT keys as chosen, to a companion that takes them --
+ * off too: one restarted has none, and one that missed the page turning
+ * them off hears it within 5 s. Never from a firmware whose headset keys
+ * nothing: its companion is told nothing, and holds no A2DP link to any
+ * headset. */
+static void pk_send(void)
+{
+#if BT_LINK_PTT_KEYS
+    uint8_t p[7];
+    taskENTER_CRITICAL(&s_lock);
+    const bool can = s_st.companion && (s_st.flags & BTL_HELLO_PTT_KEYS);
+    memcpy(p, s_pk.bda, 6);
+    p[6] = s_pk.on;
+    taskEXIT_CRITICAL(&s_lock);
+    if (can) send(BTL_CMD_PTT_KEYS, p, sizeof p);
+#endif
+}
 
 static void push_config(void)
 {
     radio_push();
+    pk_send();
     send_audio();
     const uint8_t m = s_mic;
     send(BTL_CMD_MIC, &m, 1);
@@ -404,7 +430,15 @@ static void on_state(const uint8_t *p, uint16_t n)
     }
     was = s_st.hs;
     s_st.hs = s;
+    /* The speaker-mic chosen for its PTT keys: a press held ends as it
+     * stops being the headset connected -- gone, going over to another,
+     * or used as a speaker. */
+    const bool pk_held = s_pk.down;
+    if (!(s.link == BTL_LINK_CONNECTED && s.kind != BTL_KIND_SPEAKER && bt_pttkeys_for(&s_pk, s.bda)))
+        bt_pttkeys_lost(&s_pk);
+    const bool pk_lost = pk_held && !s_pk.down;
     taskEXIT_CRITICAL(&s_lock);
+    if (pk_lost) ESP_LOGW(TAG, "speaker-mic PTT: let go -- the speaker-mic is no longer the headset connected");
     const bool spk = s.kind == BTL_KIND_SPEAKER;
     if (s.link != was.link || s.audio != was.audio || s.kind != was.kind)
         ESP_LOGI(TAG, "%s %s: %s%s", spk ? "speaker" : "headset", s.name[0] ? s.name : "-",
@@ -1381,6 +1415,49 @@ static void radio_pass(int64_t now) { (void)now; }
 static bool radio_quick(void) { return false; }
 #endif
 
+/* A speaker-mic's PTT keys (bt_pttkeys.h): taken from the chosen device
+ * only, and only while it is the headset connected; what the knob's loop
+ * does with a press is app_main.c's. Its heartbeats are not logged; what is
+ * not taken is, once in 10 s at the most. */
+static void on_ptt(const uint8_t *p, uint16_t n, int64_t now)
+{
+#if BT_LINK_PTT_KEYS
+    taskENTER_CRITICAL(&s_lock);
+    const bool there = s_st.hs.link == BTL_LINK_CONNECTED && s_st.hs.kind != BTL_KIND_SPEAKER;
+    const int  r     = bt_pttkeys_event(&s_pk, p, n, there ? s_st.hs.bda : NULL, now);
+    if (r == BT_PK_PRESS) s_pk_presses++;
+    const uint32_t seq   = s_pk.seq;
+    const uint8_t  ended = s_pk.ended;
+    taskEXIT_CRITICAL(&s_lock);
+    static int64_t t_said;
+    static const char *const not_taken[] = {
+        [BT_PK_REPEAT] = "pressed again while held", [BT_PK_SHORT] = "too short to read",
+        [BT_PK_OFF] = "the keys are off on the page", [BT_PK_PEER] = "another device's",
+        [BT_PK_AWAY] = "the speaker-mic is not the headset connected", [BT_PK_UNKNOWN] = "of a kind this knob does not know",
+    };
+    switch (r) {
+    case BT_PK_PRESS:
+        ESP_LOGI(TAG, "speaker-mic PTT: pressed (press %lu)", (unsigned long)seq);
+        break;
+    case BT_PK_RELEASE:
+        ESP_LOGI(TAG, "speaker-mic PTT: %s", bt_pttkeys_end_name(ended));
+        break;
+    case BT_PK_STILL:
+    case BT_PK_IDLE:
+        break;
+    default:
+        if (now - t_said > 10000000 || !t_said) {
+            t_said = now;
+            ESP_LOGW(TAG, "speaker-mic PTT key not taken: %s",
+                     r >= 0 && r < (int)(sizeof not_taken / sizeof not_taken[0]) && not_taken[r] ? not_taken[r] : "?");
+        }
+        break;
+    }
+#else
+    (void)p; (void)n; (void)now;
+#endif
+}
+
 static void on_frame(uint8_t type, const uint8_t *p, uint16_t n)
 {
     const int64_t now = esp_timer_get_time();
@@ -1399,16 +1476,21 @@ static void on_frame(uint8_t type, const uint8_t *p, uint16_t n)
         s_st.proto     = n ? p[0] : 0;
         s_st.flags     = flags;
         strlcpy(s_st.version, v, sizeof s_st.version);
-        /* Restarted: what it said of its firmware before is old news. */
+        /* Restarted: what it said of its firmware before is old news -- and
+         * a speaker-mic's press held went with it. */
         if (ask) s_upd.info = false;
+        const bool pk_lost = ask && s_pk.down;
+        if (ask) bt_pttkeys_lost(&s_pk);
         /* The knob's VOLUME, for a speaker's own: said again (av_pass). */
         s_av.sent = 0xFF;
         taskEXIT_CRITICAL(&s_lock);
-        if (first || ask) ESP_LOGI(TAG, "the companion %s: protocol %u, %s%s%s%s%s", ask ? "started" : "answers",
+        if (first || ask) ESP_LOGI(TAG, "the companion %s: protocol %u, %s%s%s%s%s%s", ask ? "started" : "answers",
                                    n ? p[0] : 0, v, (flags & BTL_HELLO_UPDATE) ? ", takes updates" : "",
                                    (flags & BTL_HELLO_SPEAKERS) ? ", plays to speakers" : "",
                                    (flags & BTL_HELLO_AV_VOLUME) ? ", sets their volume" : "",
-                                   (flags & BTL_HELLO_RADIO) ? ", carries a radio's link" : "");
+                                   (flags & BTL_HELLO_RADIO) ? ", carries a radio's link" : "",
+                                   (flags & BTL_HELLO_PTT_KEYS) ? ", takes a speaker-mic's PTT keys" : "");
+        if (pk_lost) ESP_LOGW(TAG, "speaker-mic PTT: let go -- the companion restarted");
         if (ask) {
             hello(false);
             upd_chip_started(now);
@@ -1449,6 +1531,9 @@ static void on_frame(uint8_t type, const uint8_t *p, uint16_t n)
             if (spk)         ESP_LOGI(TAG, "a speaker's button: not taken -- a speaker keys nothing");
             else if (!there) ESP_LOGW(TAG, "a headset's button, with no headset connected: not taken");
         }
+        break;
+    case BTL_EVT_PTT:
+        on_ptt(p, n, now);
         break;
     case BTL_EVT_VOLUME:
         /* The headset's own gains, as it changes them. A headset that mutes
@@ -1547,6 +1632,7 @@ static void link_task(void *arg)
             seq++;
             send(BTL_PING, &seq, sizeof seq);
             send(BTL_CMD_STATE, NULL, 0);
+            pk_send();
             /* Its own firmware, likewise: what it runs, when it has not said
              * since its start -- and while that is on trial, or an update's
              * outcome is awaited, for the KEEP it needs (on_info). */
@@ -1561,6 +1647,7 @@ static void link_task(void *arg)
         if (s_st.companion && now - s_heard_us > 15000000) {
             ESP_LOGW(TAG, "the companion went quiet");
             taskENTER_CRITICAL(&s_lock);
+            bt_pttkeys_lost(&s_pk);             /* a speaker-mic's press held ends */
             s_st.companion = false;
             memset(&s_st.hs, 0, sizeof s_st.hs);
             s_upd.info = false;
@@ -1715,7 +1802,16 @@ void bt_link_forget(const uint8_t bda[6])
     }
     memcpy(s_known_gone, bda, 6);
     s_known_gone_at = now;
+    /* ...and its PTT keys, if it was the speaker-mic chosen: paired again,
+     * it is off until chosen again. */
+    const bool pk = bt_pttkeys_for(&s_pk, bda);
+    if (pk) bt_pttkeys_choose(&s_pk, NULL, false);
     taskEXIT_CRITICAL(&s_lock);
+    if (pk) {
+        save_blob("pttkeys", NULL, 0);
+        pk_send();
+        ESP_LOGI(TAG, "speaker-mic PTT keys off: the device was forgotten");
+    }
 }
 
 bool bt_link_set_level(const uint8_t bda[6], int db)
@@ -1819,6 +1915,52 @@ void bt_link_save_known(bool (*ok)(int64_t settled))
      * device comes back onto the list at the next start. */
     if (e == ESP_OK) ESP_LOGI(TAG, "devices connected before saved: %d", n);
     else             ESP_LOGW(TAG, "devices connected before not saved: %s", esp_err_to_name(e));
+}
+
+void bt_link_ptt_keys(bt_link_ptt_keys_t *out)
+{
+    memset(out, 0, sizeof *out);
+    out->firmware = BT_LINK_PTT_KEYS;
+    taskENTER_CRITICAL(&s_lock);
+    out->chip    = s_st.companion && (s_st.flags & BTL_HELLO_PTT_KEYS);
+    out->on      = s_pk.on;
+    memcpy(out->bda, s_pk.bda, 6);
+    out->held    = s_pk.down;
+    out->presses = s_pk_presses;
+    out->ended   = s_pk.ended;
+    taskEXIT_CRITICAL(&s_lock);
+}
+
+/* From the web server's task: its stack is internal, so NVS is safe here. */
+void bt_link_set_ptt_keys(const uint8_t bda[6], bool on)
+{
+#if BT_LINK_PTT_KEYS
+    taskENTER_CRITICAL(&s_lock);
+    bt_pttkeys_choose(&s_pk, bda, on);
+    const bool is = s_pk.on;
+    uint8_t    kept[6];
+    memcpy(kept, s_pk.bda, 6);
+    taskEXIT_CRITICAL(&s_lock);
+    const esp_err_t e = save_blob("pttkeys", kept, is ? 6 : 0);
+    if (e != ESP_OK) ESP_LOGW(TAG, "speaker-mic PTT keys not kept: %s", esp_err_to_name(e));
+    pk_send();
+    if (is) ESP_LOGI(TAG, "speaker-mic PTT keys on for %02X:%02X:%02X:%02X:%02X:%02X", kept[0], kept[1], kept[2],
+                     kept[3], kept[4], kept[5]);
+    else    ESP_LOGI(TAG, "speaker-mic PTT keys off");
+#else
+    (void)bda;
+    (void)on;
+#endif
+}
+
+bool bt_link_ptt_keys_held(uint32_t *seq, uint8_t *ended)
+{
+    const int64_t now = esp_timer_get_time();
+    taskENTER_CRITICAL(&s_lock);
+    const bool held = bt_pttkeys_held(&s_pk, now, seq);
+    if (ended) *ended = s_pk.ended;
+    taskEXIT_CRITICAL(&s_lock);
+    return held;
 }
 
 bool bt_link_set_kind(const uint8_t bda[6], uint8_t kind)
@@ -1962,19 +2104,30 @@ void bt_link_update_record(const bt_link_upd_record_t *rec)
 esp_err_t bt_link_init(void)
 {
     nvs_handle_t   h;
-    uint8_t        boom = 0;
+    uint8_t        boom = 0, pk[8];
     bt_level_rec_t lv[BT_LEVEL_DEVICES];
-    size_t         ln = sizeof lv, kn = sizeof s_known_io;
+    size_t         ln = sizeof lv, kn = sizeof s_known_io, pn = sizeof pk;
     if (nvs_open("btlink", NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u8(h, "boom", &boom);
+        /* The speaker-mic's PTT keys: none kept -- every knob before this,
+         * and every one since that never chose them -- is off. */
+        if (nvs_get_blob(h, "pttkeys", pk, &pn) != ESP_OK) pn = 0;
         if (nvs_get_blob(h, "levels", lv, &ln) != ESP_OK) ln = 0;
         if (nvs_get_blob(h, "known", s_known_io, &kn) != ESP_OK) kn = 0;
         nvs_close(h);
     } else {
         ln = 0;
         kn = 0;
+        pn = 0;
     }
     s_boom = boom;
+#if BT_LINK_PTT_KEYS
+    if (bt_pttkeys_load(&s_pk, pk, pn))
+        ESP_LOGI(TAG, "speaker-mic PTT keys on for %02X:%02X:%02X:%02X:%02X:%02X", s_pk.bda[0], s_pk.bda[1],
+                 s_pk.bda[2], s_pk.bda[3], s_pk.bda[4], s_pk.bda[5]);
+#else
+    bt_pttkeys_init(&s_pk);                     /* this firmware's headset keys nothing */
+#endif
     bt_levels_load(&s_levels, lv, ln);
     if (s_levels.n) ESP_LOGI(TAG, "levels set for %d device%s", s_levels.n, s_levels.n == 1 ? "" : "s");
     bt_known_load(&s_known, s_known_io, kn);

@@ -22,6 +22,7 @@
 #include "audio_out.h"
 #include "board.h"
 #include "bt_link.h"
+#include "bt_pttkeys.h"
 #if VFO_RADIO_PHONE
 #include "phone_client.h"
 #endif
@@ -1866,6 +1867,51 @@ static void ui_task(void *arg)
             was_live   = live;
             s_hs_raise = boom && conn && live && !armed && !s_rx_only;
         }
+#if BT_LINK_PTT_KEYS
+        /* A speaker-mic's own PTT button -- an Abbree's, which says nothing
+         * on the hands-free link (bt_link.h's PTT keys, GitHub #54) -- where
+         * the configuration page turned it on for that device: held down,
+         * it keys, refused the ways the headset's button is; let go, it
+         * unkeys, which is never refused, as the slab's lift does. So does
+         * every end of a press the knob comes to by itself: the speaker-mic
+         * going, the second chip falling silent, the longest over
+         * (bt_pttkeys.h). A press keys once: refused, nothing keys until
+         * the next. */
+        {
+            static uint32_t pk_seq;
+            static bool     pk_held;
+            uint32_t   seq   = 0;
+            uint8_t    ended = 0;
+            const bool held  = bt_link_ptt_keys_held(&seq, &ended);
+            if (held && seq != pk_seq) {
+                pk_seq  = seq;
+                pk_held = true;
+                if (s_rx_only || radio_on_air()) {
+                    /* Nothing to key: on the air already, its release
+                     * ends the over. */
+                } else if (ptt_locked()) {
+                    ESP_LOGW(TAG, "speaker-mic PTT refused: the knob is locked");
+                    ui_lock_nudge();
+                    haptic(12);             /* triple click: refused */
+                } else if (bt_link_headset_muted()) {
+                    ESP_LOGW(TAG, "speaker-mic PTT refused: its microphone is muted");
+                    s_hs_refused_ms = esp_timer_get_time() / 1000;
+                    haptic(12);             /* triple click: refused */
+                } else {
+#if VFO_PTT_DRY_RUN
+                    ESP_LOGW(TAG, "speaker-mic PTT held -- dry run, not sent to the radio");
+#else
+                    ESP_LOGI(TAG, "speaker-mic PTT held");
+                    radio_ptt_key();
+#endif
+                }
+            } else if (!held && pk_held) {
+                pk_held = false;
+                ESP_LOGI(TAG, "speaker-mic PTT ended (%s): unkey", bt_pttkeys_end_name(ended));
+                radio_ptt_unkey();
+            }
+        }
+#endif
         /* Keyed with the headset's microphone, and the headset gone -- out of
          * reach, its battery flat: nobody can unkey from it any more, and the
          * over would go on in silence. Unkey. */

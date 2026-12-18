@@ -31,6 +31,12 @@ void hfp_av_audio(const uint8_t *bda, bool started);
 void hfp_av_media(uint8_t cmd, bool ok);
 /* The sink's delay report, 1/10 ms -- on the stack's BTU task. */
 void hfp_av_delay(uint16_t v);
+/* A speaker-mic's PTT keys (bt_pttkeys.h), from a2dp.c's AVRCP target on
+ * the stack's BTC task: its link, up or down, with that device; and each
+ * key -- AVRCP's operation id, and whether this is its release. Taken only
+ * from the device the knob chose, while its links are up. */
+void hfp_av_rc(const uint8_t *bda, bool up);
+void hfp_av_key(uint8_t op, bool released);
 /* n samples of the knob's audio for the speaker, at 44.1 kHz: the stack's
  * media tick asks, on its BTC task. Silence while its stream is not open. */
 void hfp_dn_pull(int16_t *out, size_t n);

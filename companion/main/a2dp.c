@@ -47,6 +47,7 @@
 #include <string.h>
 
 #include "bt_link_proto.h"
+#include "bt_pttkeys.h"
 #include "esp_a2dp_api.h"
 #include "esp_avrc_api.h"
 #include "esp_heap_caps.h"
@@ -671,6 +672,56 @@ void a2dp_init(void)
     esp_a2d_source_register_data_callback(data_cb);
     e = esp_a2d_source_init();
     if (e != ESP_OK) ESP_LOGE(TAG, "A2DP source not started: %s", esp_err_to_name(e));
+}
+
+/* ---- a speaker-mic's PTT keys (bt_pttkeys.h) -------------------------------- */
+
+_Static_assert(BTL_AVRC_FAST_FORWARD == ESP_AVRC_PT_CMD_FAST_FORWARD && BTL_AVRC_REWIND == ESP_AVRC_PT_CMD_REWIND,
+               "bt_pttkeys.h's keys are AVRCP's");
+
+/* The stack's, on its BTC task: the target's links and keys, for hfp.c to
+ * judge -- whose they are, and whether they count. Its start, as said. */
+static void tg_cb(esp_avrc_tg_cb_event_t ev, esp_avrc_tg_cb_param_t *p)
+{
+    switch (ev) {
+    case ESP_AVRC_TG_CONNECTION_STATE_EVT:
+        hfp_av_rc(p->conn_stat.remote_bda, p->conn_stat.connected);
+        break;
+    case ESP_AVRC_TG_PASSTHROUGH_CMD_EVT:
+        hfp_av_key(p->psth_cmd.key_code, p->psth_cmd.key_state == ESP_AVRC_PT_CMD_STATE_RELEASED);
+        break;
+    case ESP_AVRC_TG_PROF_STATE_EVT:
+        if (p->avrc_tg_init_stat.state == ESP_AVRC_INIT_FAIL)
+            link_log("AVRCP's target did not start: no speaker-mic's PTT keys");
+        else
+            ESP_LOGI(TAG, "AVRCP's target up: a speaker-mic's PTT keys, FAST FORWARD and REWIND, and no other");
+        break;
+    default:
+        break;
+    }
+}
+
+bool a2dp_keys_start(void)
+{
+    static bool started;
+    if (started) return true;
+    /* Its keys: these two alone. Every other the stack answers as before,
+     * NOT IMPLEMENTED, and takes no notification either (its default). */
+    esp_avrc_psth_bit_mask_t keys = { 0 };
+    esp_avrc_psth_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &keys, ESP_AVRC_PT_CMD_FAST_FORWARD);
+    esp_avrc_psth_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &keys, ESP_AVRC_PT_CMD_REWIND);
+    /* After A2DP is fine here: the controller's start, before it, took the
+     * profile's place for both (btc_avrc.c). The stack does each in turn,
+     * on its BTC task: the keys after the start. */
+    esp_err_t e = esp_avrc_tg_register_callback(tg_cb);
+    if (e == ESP_OK) e = esp_avrc_tg_init();
+    if (e == ESP_OK) e = esp_avrc_tg_set_psth_cmd_filter(ESP_AVRC_PSTH_FILTER_SUPPORTED_CMD, &keys);
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "AVRCP's target not started: %s", esp_err_to_name(e));
+        return false;
+    }
+    started = true;
+    return true;
 }
 
 void a2dp_connect(const uint8_t bda[6])
