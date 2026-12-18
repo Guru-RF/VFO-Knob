@@ -1,8 +1,8 @@
 {
   "project": "vfo-knob-companion",
-  "version": "1.33.0",
-  "file": "vfo-knob-companion-1.33.0.bin",
-  "sha256": "fde7831f804dc16325f1ed4bbbc0b44b1cb8535a467961f8e8d4b7241b66527c",
-  "app_sha256": "53a4978858957730117dacb95727d80a915a00875e9deffb53271fcdb0b7f740",
+  "version": "1.35.0",
+  "file": "vfo-knob-companion-1.35.0.bin",
+  "sha256": "2202e2b7f878c370d78f3b12abe5cdedea2ee111d67e77de690e68cbf794ad2d",
+  "app_sha256": "35910bb39676d5e30fc0bce4024ec25d68dff63caf9b0b4bcc82f310681398ba",
   "size": 987136
 }
