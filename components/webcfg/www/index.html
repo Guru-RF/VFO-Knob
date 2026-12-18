@@ -724,6 +724,17 @@ body.pwforce .wrap>:not(.pwkeep){display:none!important}
      itself: when the headset connects or the knob starts with the boom
      down, the knob asks for it up first, in red, and only the next time it
      comes down does it transmit. Applies at once.</p>
+  <label class="chk" id="btpkrow" hidden><input type="checkbox" id="btpk"> Its PTT button transmits &mdash; an Abbree speaker-mic</label>
+  <p class="note" id="btpknote" hidden>For the Abbree speaker-mic (it calls itself KST_&hellip;),
+     whose big PTT button says nothing the way a headset's call button does: it sends it as a
+     music remote's two keys instead. On, the knob keeps the link those come over open to this
+     speaker-mic alone, and takes them from it alone: held down, the button transmits, refused
+     as the call button is while the knob is locked or the microphone muted; let go, it stops.
+     If the speaker-mic goes, or says nothing more of a press for a few seconds, the knob stops
+     transmitting; an over from it ends after three minutes, and the next press goes on.
+     Off unless turned on here, for this speaker-mic only; kept for it.</p>
+  <p class="note" id="btpkold" hidden>The second chip's firmware does not take a speaker-mic's
+     PTT keys yet: its update brings them.</p>
   <p class="note" id="btrxnote" hidden>Put the headset<span class="btspk"> or speaker</span> in pairing mode,
      <b class="btfind">Find headsets</b>, and tap it in the list. The knob remembers it, and
      calls it whenever it is switched on, as a phone does. While it is
@@ -1636,6 +1647,12 @@ function btShow(s){
       `<button type="button" class="pill ${k===s.kind?'up':'off'}" data-kind="${k}">${k}</button>`).join('')+why) : '';
   /* Its battery, where it reports one: as it last said. */
   const batt = s.battery>=0 ? ` <span class="note">battery ${s.battery} %</span>` : '';
+  /* A speaker-mic's PTT keys: offered for the headset connected where this
+     firmware's headset keys a radio, when it is named as the Abbree's are --
+     or they are on for it already, to turn them off. */
+  const PK = s.ptt_keys || {}, pkOn = !!(s.bda && PK.on && PK.bda===s.bda);
+  const pkHere = !!PK.firmware && !RXONLY && !PHONE && !CLOCK && !spk && s.link==='connected' && !!s.bda
+                 && (pkOn || /^KST|abbree/i.test(s.name||''));
   $('btrows').innerHTML = row(spk ? 'Speaker' : s.bda || !SPK ? 'Headset' : 'Headset or speaker',
                               (s.bda?esc(s.name||s.bda)+' ':'')+st+batt)
     + (s.link==='connected' ? row('Audio', s.audio ? esc(s.audio)+(spk && s.delay ? `, ${s.delay} ms behind the jack` : '')
@@ -1646,7 +1663,10 @@ function btShow(s){
                                     + ` sets no speaker's volume: its update does)</span>` : '')) : '')
                              + (RXONLY || CLOCK || spk ? '' : row('Microphone', s.mic===0 ? '<span class="pill down">muted</span>'
                                                                               : '<span class="pill up">live</span>')
-                                                 + row('Button presses', s.presses)) : '')
+                                                 + row('Button presses', s.presses)
+                                                 + (pkHere && pkOn ? row('PTT button', (PK.held ? '<span class="pill up">held</span>'
+                                                                                               : '<span class="pill down">up</span>')
+                                                     + ` <span class="note">${PK.presses} press${PK.presses===1?'':'es'}</span>`) : '')) : '')
     + use
     + btLevelRow(s)
     + chipRows(s);
@@ -1670,6 +1690,12 @@ function btShow(s){
   $('btphonenote').hidden = !PHONE;
   $('btclocknote').hidden = !CLOCK;
   $('btboom').checked = !!s.boom;
+  /* ...and a speaker-mic's PTT keys, where offered: a second chip whose
+     firmware does not take them says so, and is left to turn them off. */
+  $('btpkrow').hidden = $('btpknote').hidden = !pkHere;
+  $('btpkold').hidden = !pkHere || !!PK.chip || pkOn;
+  $('btpk').checked = pkOn;
+  $('btpk').disabled = !PK.chip && !pkOn;
   $('btoff').hidden = s.link==='idle';
   $('btforget').hidden = !s.bda;
   $('btscan').textContent = s.scanning ? 'Looking…' : SPK ? 'Find headsets and speakers' : 'Find headsets';
@@ -1713,6 +1739,9 @@ async function btDo(what, bda, say, more){
 $('btscan').onclick=()=>btDo('scan', '', 'Looking for ten seconds: the headset or speaker in pairing mode.');
 $('btoff').onclick=()=>btDo('disconnect', '', '');
 $('btboom').onchange=e=>btDo('boom', '', e.target.checked?'The boom arm is the PTT.':'The boom arm is not the PTT.', {on:e.target.checked?1:0});
+$('btpk').onchange=e=>{ if(BT && BT.bda) btDo('pttkeys', BT.bda, e.target.checked ? (BT.name||'The speaker-mic')+': its PTT button transmits.'
+                                                                                 : (BT.name||'The speaker-mic')+': its PTT button transmits nothing.',
+                                               {on:e.target.checked?1:0}) };
 $('btforget').onclick=()=>{ if(BT && BT.bda && confirm('Forget '+(BT.name||BT.bda)+'?')) btDo('forget', BT.bda, '') };
 
 /* ---- the Bluetooth firmwares' radio: an X6100 or X6200 (openx6bt), or an

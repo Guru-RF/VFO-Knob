@@ -146,6 +146,36 @@ void bt_link_save_known(bool (*ok)(int64_t settled));
 bool bt_link_boom_ptt(void);
 void bt_link_set_boom_ptt(bool on);
 
+/* A speaker-mic's PTT keys (bt_pttkeys.h; GitHub #54): the Abbree's PTT
+ * button, which says nothing on the hands-free link, as the music remote's
+ * FAST FORWARD and REWIND. An option on the configuration page, for one
+ * device: off unless chosen -- nothing kept is off, as after an update --
+ * and kept in NVS. Only the firmwares whose headset keys a radio take it:
+ * BT_LINK_PTT_KEYS. A press keys, its release unkeys (app_main.c). */
+#if (VFO_RADIO_AETHERSDR || VFO_RADIO_ICOM || VFO_RADIO_OPENX6X00 || VFO_RADIO_JUPITERSDR || \
+     VFO_RADIO_SVXCONNECT || VFO_RADIO_MULTIFLEX || VFO_RADIO_K4) && !VFO_BT_RADIO
+#define BT_LINK_PTT_KEYS 1
+#else
+#define BT_LINK_PTT_KEYS 0
+#endif
+typedef struct {
+    bool     firmware;          /* this firmware takes them: BT_LINK_PTT_KEYS */
+    bool     chip;              /* ...and so does the second chip's (its HELLO's PTT_KEYS) */
+    bool     on;                /* chosen... */
+    uint8_t  bda[6];            /* ...for this device */
+    bool     held;              /* a press held now */
+    uint32_t presses;           /* presses since the knob started */
+    uint8_t  ended;             /* why the last one ended: BT_PK_END_* */
+} bt_link_ptt_keys_t;
+void bt_link_ptt_keys(bt_link_ptt_keys_t *out);
+/* The page's choice: on for that device, or off (bda then unused). A press
+ * held ends. From the web server's task: NVS. */
+void bt_link_set_ptt_keys(const uint8_t bda[6], bool on);
+/* The knob's loop: a press of the chosen device held now -- false once it
+ * has ended, as the device said or on its own (bt_pttkeys.h): `seq` its
+ * number, `ended` why the last one ended (BT_PK_END_*); either may be NULL. */
+bool bt_link_ptt_keys_held(uint32_t *seq, uint8_t *ended);
+
 /* What the last scan found (its newest first), and whether one runs. */
 int  bt_link_found(btl_found_t *out, int max);
 

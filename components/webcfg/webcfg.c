@@ -2313,6 +2313,16 @@ static esp_err_t bt_get_h(httpd_req_t *r)
                      sv < 5 ? vols[sv] : "", lv, lvd, bt_link_battery(), st.hs.remembered ? "true" : "false",
                      st.hs.scanning ? "true" : "false", st.hs.spk, st.hs.mic, (unsigned long)st.presses,
                      (unsigned long)st.up_frames, bt_link_boom_ptt() ? "true" : "false");
+    /* A speaker-mic's PTT keys: whether this firmware and the second chip's
+     * take them, and the device they are on for, if any. */
+    bt_link_ptt_keys_t pk;
+    bt_link_ptt_keys(&pk);
+    char pkb[18] = "";
+    if (pk.on) bda_text(pk.bda, pkb);
+    o += snprintf(j + o, sizeof j - o,
+                  "\"ptt_keys\":{\"firmware\":%s,\"chip\":%s,\"on\":%s,\"bda\":\"%s\",\"held\":%s,\"presses\":%lu},",
+                  pk.firmware ? "true" : "false", pk.chip ? "true" : "false", pk.on ? "true" : "false", pkb,
+                  pk.held ? "true" : "false", (unsigned long)pk.presses);
     o += bt_update_json(j + o, sizeof j - o, &st);
 #if VFO_BT_RADIO
     o += bt_radio_json(j + o, sizeof j - o);
@@ -2342,7 +2352,10 @@ static esp_err_t bt_get_h(httpd_req_t *r)
 }
 
 /* do=scan, or do=connect|forget with bda=, or do=disconnect, or do=boom with
- * on=1|0, or do=kind with bda= and kind=headset|speaker: the page's choice
+ * on=1|0, or do=pttkeys with bda= and on=1, or on=0: a speaker-mic's PTT
+ * keys on for that one device -- where this firmware's headset keys a radio
+ * and the second chip's firmware takes them -- or off; or do=kind with bda=
+ * and kind=headset|speaker: the page's choice
  * for that device, which the second chip keeps -- and the device connected
  * is called again as that -- or do=level with bda= and level=<dB>, -24 to
  * 12 in steps of 3: that device's level, which this chip keeps, heard at
@@ -2377,6 +2390,28 @@ static esp_err_t bt_post_h(httpd_req_t *r)
         char on[4] = "";
         field(body, "on", on, sizeof on);
         bt_link_set_boom_ptt(on[0] == '1');
+    }
+    else if (!strcmp(act, "pttkeys")) {
+        char on[4] = "";
+        field(body, "on", on, sizeof on);
+        const bool want = on[0] == '1';
+        if (want) {
+            bt_link_ptt_keys_t pk;
+            bt_link_ptt_keys(&pk);
+            if (!have) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "bda: the speaker-mic's address");
+            if (!pk.firmware) {
+                httpd_resp_send_custom_err(r, "409 Conflict", "this firmware's headset keys no radio");
+                return ESP_OK;
+            }
+            if (!pk.chip) {
+                httpd_resp_send_custom_err(r, "409 Conflict",
+                                           "the second chip's firmware does not take a speaker-mic's PTT keys: "
+                                           "its update does");
+                return ESP_OK;
+            }
+        }
+        bt_link_set_ptt_keys(have ? bda : NULL, want);
+        strlcpy(what, want ? "on" : "off", sizeof what);
     }
     else if (!strcmp(act, "kind") && have) {
         field(body, "kind", what, sizeof what);

@@ -37,7 +37,7 @@ static void hello(bool ask)
     uint8_t p[40];
     p[0] = BTL_PROTO;
     p[1] = (ask ? BTL_HELLO_ASK : 0) | (upd_can_take() ? BTL_HELLO_UPDATE : 0) | BTL_HELLO_SPEAKERS |
-           BTL_HELLO_AV_VOLUME | BTL_HELLO_RADIO;
+           BTL_HELLO_AV_VOLUME | BTL_HELLO_RADIO | BTL_HELLO_PTT_KEYS;
     const size_t n = strnlen(v, 32);          /* esp_app_desc_t's version[32] */
     memcpy(p + 2, v, n);
     link_send(BTL_HELLO, p, (uint16_t)(2 + n));

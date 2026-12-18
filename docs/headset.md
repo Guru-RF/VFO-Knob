@@ -313,6 +313,41 @@ the while. The option is the knob's, whichever firmware it runs. Locked, with
 the address card's **LOCK**, lowering the boom transmits nothing, and nor
 does unlocking with it down; raising it still stops an over.
 
+## An Abbree speaker-mic's PTT button
+
+The Abbree speaker-mic, which calls itself **KST_…**, connects as a headset:
+its speaker plays the knob's audio, and its microphone is the one you transmit
+with. Its big PTT button is different. It doesn't send what a headset's call
+button sends. It sends a music remote's two keys, and only over a link a
+headset has no use for. So the knob leaves it alone unless you turn it on.
+
+With the speaker-mic connected, tick **Its PTT button transmits — an Abbree
+speaker-mic** under Bluetooth headset or speaker on the configuration page.
+The knob then opens that link to this speaker-mic alone. Nothing plays over
+it. From then on:
+
+- held down, the button transmits; let go, it stops;
+- it is refused as the call button is: not while the knob is locked (the
+  padlock goes red), nor while the speaker-mic has its microphone muted; the
+  knob clicks three times either way. If you are on the air already, a press
+  keys nothing more, and its release stops the over;
+- the knob stops transmitting if the speaker-mic goes out of reach, its
+  battery runs flat or its audio closes. It also stops if the second chip
+  hears nothing more of a press for three and a half seconds, and after three
+  minutes on the air from one press. Press again to go on;
+- the page shows the button, **held** or **up**, and how many presses it has
+  had.
+
+The option shows for a speaker-mic whose name starts with KST or contains
+Abbree. It applies to that speaker-mic only, and the knob keeps it for that
+one; no other headset is ever asked for its keys. It stays off until you tick
+it, after an update too, and **Forget** turns it off along with the device.
+If the second chip's firmware is too old, the page says so; its update brings
+the option. The knob sends that update by itself to a second chip that can go
+back to its firmware before ([The second chip](#the-second-chip)); one that
+cannot needs a cable once first ([For developers](#for-developers)). The call
+button, the slab and the boom arm work as before.
+
 ## A Bluetooth speaker
 
 A Bluetooth speaker plays the knob's audio as the jack does — through A2DP,
@@ -429,6 +464,9 @@ POST /api/bt   do=scan              look for headsets and speakers, ten seconds
                do=level&bda=…&level=-6
                                     its level, dB: -24 to 12, in steps of 3
                do=boom&on=1         the boom arm as the PTT (on=0: not)
+               do=pttkeys&bda=…&on=1
+                                    an Abbree speaker-mic's PTT button transmits,
+                                    for that device only (on=0: off)
 POST /api/bt/update                 a signed second-chip firmware, as the body:
                                     the knob sends it at a quiet moment
                ?force=1             a development build, or an older one, too
@@ -469,3 +507,13 @@ both `null` with no device. `do=level` takes any device's address, connected
 or not, and a level outside the steps is answered 400.
 `speakers` says whether the second chip plays to speakers at all; `do=kind`
 to one that does not is answered 409.
+`ptt_keys` covers an Abbree speaker-mic's PTT button:
+
+- `firmware`: this firmware's headset keys a radio;
+- `chip`: the second chip's firmware takes the button;
+- `on` and `bda`: whether the option is on, and the speaker-mic it is on for;
+- `held`: a press is held now;
+- `presses`: the presses since the knob started.
+
+`do=pttkeys&on=1` is answered 409 when either firmware does not take the
+button; `on=0` is always taken.

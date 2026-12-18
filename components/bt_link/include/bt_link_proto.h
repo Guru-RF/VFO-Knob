@@ -45,10 +45,12 @@
  * fields, appended; 5 the device's battery, as it reports it: the state's
  * batt fields, appended; 6 a radio's serial link instead of a device:
  * HELLO's RADIO, CMD_RADIO, EVT_RADIO, RS_DATA and RS_ACK, the found
- * device's BTL_SVC_RADIO. Each side only logs the other's: neither ever
- * refuses a peer for it, and each ignores the types and the flag bits it
- * does not know, and the bytes past the end of a structure it knows. */
-#define BTL_PROTO       6
+ * device's BTL_SVC_RADIO; 7 a speaker-mic's PTT keys (bt_pttkeys.h):
+ * HELLO's PTT_KEYS, CMD_PTT_KEYS, EVT_PTT. Each side only logs the other's:
+ * neither ever refuses a peer for it, and each ignores the types and the
+ * flag bits it does not know, and the bytes past the end of a structure it
+ * knows. */
+#define BTL_PROTO       7
 
 enum {
     /* either way */
@@ -74,6 +76,11 @@ enum {
                                   keeps it, and sets each speaker that takes it as it comes; the
                                   same value again is no news -- only a reminder, for one lost */
     BTL_CMD_RADIO    = 0x1A,   /* btl_radio_cmd_t: a radio's serial link instead of a device (protocol 6) */
+    BTL_CMD_PTT_KEYS = 0x1B,   /* bda[6], u8 on: the one device whose AVRCP FAST FORWARD and REWIND
+                                  are its PTT (bt_pttkeys.h) -- on 0, or another device named: none.
+                                  To a companion that says PTT_KEYS: after each HELLO, as it
+                                  changes, and every 5 s. Kept in RAM only, and forgotten at the
+                                  knob's HELLO asking: a knob started afresh says it again */
 
     /* companion -> knob */
     BTL_EVT_FOUND    = 0x20,   /* btl_found_t: a device the scan found */
@@ -83,6 +90,9 @@ enum {
     BTL_EVT_VOLUME   = 0x24,   /* u8 speaker, u8 mic: the headset's own change */
     BTL_EVT_LOG      = 0x25,   /* text: the companion's log, for the knob's */
     BTL_EVT_RADIO    = 0x26,   /* btl_radio_state_t: after each CMD_RADIO, and as the link changes */
+    BTL_EVT_PTT      = 0x27,   /* u8 down, u8 BTL_PTT_*, bda[6]: the chosen device's PTT keys
+                                  (CMD_PTT_KEYS) -- its press, every second while it is held,
+                                  and its release, or the press's end without one */
 
     /* audio */
     BTL_AUDIO_DN     = 0x30,   /* knob -> headset's ear */
@@ -138,9 +148,13 @@ enum {
  *
  * RADIO, the companion's: it carries a radio's serial link (CMD_RADIO). A
  * knob whose firmware reaches its radio so has a second chip without it
- * updated first. */
+ * updated first.
+ *
+ * PTT_KEYS, the companion's: it takes CMD_PTT_KEYS and sends EVT_PTT. A
+ * knob that has a second chip without it keys nothing from a speaker-mic's
+ * keys, and says why on its page. */
 enum { BTL_HELLO_ASK = 1, BTL_HELLO_UPDATE = 2, BTL_HELLO_SPEAKERS = 4, BTL_HELLO_AV_VOLUME = 8,
-       BTL_HELLO_RADIO = 16 };
+       BTL_HELLO_RADIO = 16, BTL_HELLO_PTT_KEYS = 32 };
 
 /* What the device's link is doing: a headset's hands-free link, a speaker's
  * A2DP. */

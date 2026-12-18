@@ -14,6 +14,12 @@ enum { A2DP_START = 1, A2DP_SUSPEND };
 
 /* From hfp_init(), after esp_hf_ag_init(). */
 void a2dp_init(void);
+/* A speaker-mic's PTT keys (bt_pttkeys.h): AVRCP's target, started the
+ * first time the knob chooses a speaker-mic -- never before, so a knob that
+ * never does leaves this chip as it was -- taking FAST FORWARD and REWIND
+ * and no other key. Its links and keys go to hfp.c (hfp_av_rc, hfp_av_key).
+ * False: it did not start. */
+bool a2dp_keys_start(void);
 void a2dp_connect(const uint8_t bda[6]);
 void a2dp_disconnect(const uint8_t bda[6]);
 /* Its stream: asked, answered in hfp_av_media(). Start checks first that

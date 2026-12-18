@@ -31,6 +31,7 @@
 #include "air.h"
 #include "batt.h"
 #include "bt_link_proto.h"
+#include "bt_pttkeys.h"
 #include "esp_bt.h"
 #include "esp_bt_device.h"
 #include "esp_bt_main.h"
@@ -274,6 +275,63 @@ static const char *bda_str(const uint8_t *b, char *s)
 {
     sprintf(s, "%02x:%02x:%02x:%02x:%02x:%02x", b[0], b[1], b[2], b[3], b[4], b[5]);
     return s;
+}
+
+/* ---- a speaker-mic's PTT keys (bt_pttkeys.h) ------------------------------
+ *
+ * The device the knob chose for them, in RAM only: forgotten at the knob's
+ * hello asking, and said again after it. While that device is the headset
+ * here, its hands-free link up, this chip holds an A2DP link to it of its
+ * own opening -- never a stream: the Abbree opens its AVRCP only once one
+ * is up, and closes one it opened itself again in seconds. Its FAST
+ * FORWARD is the press, its REWIND the release (a2dp.c's AVRCP target,
+ * hfp_av_key()): EVT_PTT to the knob, again every second while held, and
+ * GONE when a press ends without its key -- its links going, its call's
+ * audio closing, the knob turning the keys off. Nothing else here keys
+ * anything: no hands-free command, no audio's closing, no silence. A device
+ * not chosen gets nothing of this: no A2DP link opened, no key taken. (s_mx.) */
+#define KEYS_AV_AFTER_US 1500000    /* its A2DP, this long after its hands-free link */
+#define KEYS_AV_AGAIN_US 5000000    /* ...again, after it closed it or did not answer */
+#define KEYS_AV_SLOW_US  30000000   /* ...from the fourth try in a row */
+#define KEYS_LET_GO_US   12000000   /* the keys off this long -- or the device no longer
+                                       the one: the A2DP link opened for them let go */
+static struct {
+    bool          on;               /* the knob's choice... */
+    esp_bd_addr_t bda;              /* ...this device */
+    bool          rc;               /* an AVRCP link is up (the target's)... */
+    esp_bd_addr_t rc_bda;           /* ...with this device */
+    btl_keys_t    keys;             /* the press */
+    bool          up, up_said;      /* keys_up_locked(), as it last was; the line said for it */
+    int64_t       since_us;         /* ...since when */
+    bool          av_mine;          /* the A2DP link, up or being made, is this chip's opening */
+    bool          redo;             /* ...or the device's own: to close, and open from here */
+    bool          closing;          /* ...closed for that */
+    int64_t       next_av_us;       /* when to open it next */
+    int           av_tries;         /* tries in a row that did not stay up */
+} K;
+
+/* The knob's device is the headset here, its hands-free link up. */
+static bool keys_up_locked(void)
+{
+    return K.on && S.have && same(S.bda, K.bda) && !spk_locked() && S.link == BTL_LINK_CONNECTED && !s_hold &&
+           !s_radio;
+}
+
+/* ...and its remote control is up: its keys count. */
+static bool keys_live_locked(void)
+{
+    return keys_up_locked() && K.rc && same(K.rc_bda, K.bda);
+}
+
+/* EVT_PTT about bda, for btl_keys_*()'s answer r. Outside the lock. */
+static void keys_send(int r, const uint8_t *bda)
+{
+    if (r == BTL_KEYS_NONE) return;
+    uint8_t p[8];
+    p[0] = r == BTL_KEYS_DOWN || r == BTL_KEYS_STILL;
+    p[1] = r == BTL_KEYS_STILL ? BTL_PTT_STILL : r == BTL_KEYS_GONE ? BTL_PTT_GONE : BTL_PTT_KEY;
+    memcpy(p + 2, bda, 6);
+    link_send(BTL_EVT_PTT, p, sizeof p);
 }
 
 static void save_mem(void)
@@ -1001,6 +1059,13 @@ static void on_audio_state(esp_hf_audio_state_t st, const uint8_t *bda)
         S.audio         = BTL_AUDIO_NONE;
         S.audio_pending = false;
         S.next_audio_us = now + wait;
+        /* A speaker-mic's press held ends with its call's audio: it says
+         * nothing more of its keys until that is back (SVXConnect's finding),
+         * and its next press is a press. Never the other way: an audio's
+         * closing keys nothing. */
+        const int     pk = btl_keys_drop(&K.keys);
+        esp_bd_addr_t pk_bda;
+        memcpy(pk_bda, K.bda, 6);
         /* Narrowed, and closing at once all the same: no call's audio stays
          * open on it in any codec -- a speaker that calls itself a headset
          * (the JLab Pop Party, 2026-10-04: every link closed by it 85-100 ms
@@ -1026,6 +1091,8 @@ static void on_audio_state(esp_hf_audio_state_t st, const uint8_t *bda)
         strlcpy(name, S.name, sizeof name);
         const int q = S.quick;
         UNLOCK();
+        keys_send(pk, pk_bda);
+        if (pk) link_log("PTT keys: the press held ends -- the call's audio closed");
         if (to_spk) {
             link_log("%s hangs up a call's audio at once, mSBC and CVSD alike: a speaker -- calling it again as one",
                      name[0] ? name : "the headset");
@@ -1205,6 +1272,7 @@ void hfp_av_conn(const uint8_t *bda, uint8_t link, uint16_t mtu)
             memcpy(S.av_conn, bda, 6);
             S.av_since_us = now;
             S.av_away     = false;
+            K.av_mine     = false;          /* the device's own opening */
         }
         UNLOCK();
         if (news) hfp_report_state();
@@ -1233,11 +1301,21 @@ void hfp_av_conn(const uint8_t *bda, uint8_t link, uint16_t mtu)
         if (!spk_locked()) {
             /* A headset's own: now that this chip is a music source too, a
              * headset may open A2DP to it, as to a phone. Accepted, never
-             * started -- its calls are what it is for. */
+             * started -- its calls are what it is for. The speaker-mic
+             * chosen for its PTT keys: this chip's opening, kept; or its
+             * own, which it would close again in seconds, its AVRCP with
+             * it -- closed, and opened from here (keys_tick). */
+            const bool keys = keys_up_locked() && same(bda, K.bda), mine = K.av_mine;
+            if (keys && mine) K.av_tries = 0;
+            if (keys && !mine) K.redo = true;
             const bool tell = !S.told_av;
             S.told_av = true;
             UNLOCK();
-            if (tell) link_log("%s opened A2DP too: not used -- a headset", name[0] ? name : bda_str(bda, b));
+            if (keys)
+                link_log("%s: A2DP up, %s", name[0] ? name : bda_str(bda, b),
+                         mine ? "for its PTT keys -- never a stream" : "its own opening: closed, and opened from here");
+            else if (tell)
+                link_log("%s opened A2DP too: not used -- a headset", name[0] ? name : bda_str(bda, b));
             return;
         }
         S.rekind        = false;
@@ -1292,9 +1370,17 @@ void hfp_av_conn(const uint8_t *bda, uint8_t link, uint16_t mtu)
         return;
     }
     if (!spk_locked()) {
-        /* A headset's own: its hands-free link decides. */
+        /* A headset's own: its hands-free link decides. The speaker-mic
+         * chosen for its PTT keys: opened again from here -- soon, if this
+         * chip closed it to open it itself (keys_tick). */
+        const bool keys = K.av_mine || K.closing;
+        K.next_av_us = now + (K.closing ? KEYS_AV_AFTER_US : K.av_tries > 3 ? KEYS_AV_SLOW_US : KEYS_AV_AGAIN_US);
+        K.av_mine    = false;
+        K.redo       = false;
+        K.closing    = false;
         UNLOCK();
-        ESP_LOGI(TAG, "%s: its A2DP closed", bda_str(bda, b));
+        if (keys) link_log("%s: its A2DP closed", bda_str(bda, b));
+        else      ESP_LOGI(TAG, "%s: its A2DP closed", bda_str(bda, b));
         return;
     }
     if (S.rekind) {
@@ -1354,6 +1440,50 @@ void hfp_av_conn(const uint8_t *bda, uint8_t link, uint16_t mtu)
     if (away) link_log("no answer from %s (%d)", bda_str(bda, b), fails);
     else link_log("%s is in reach but took no A2DP (%d)", name[0] ? name : bda_str(bda, b), fails);
     hfp_report_state();
+}
+
+void hfp_av_rc(const uint8_t *bda, bool up)
+{
+    char b[18];
+    LOCK();
+    if (up) {
+        K.rc = true;
+        memcpy(K.rc_bda, bda, 6);
+    } else if (same(K.rc_bda, bda)) {
+        K.rc = false;
+    }
+    const bool chosen = K.on && same(bda, K.bda);
+    const int  r      = !up && chosen ? btl_keys_drop(&K.keys) : BTL_KEYS_NONE;
+    UNLOCK();
+    keys_send(r, bda);
+    if (chosen) link_log("%s: its remote control (AVRCP) %s", bda_str(bda, b), up ? "up: its PTT keys come over it" : "down");
+    if (r) link_log("PTT keys: the press held ends -- its remote control went");
+}
+
+void hfp_av_key(uint8_t op, bool released)
+{
+    static int64_t last_us;
+    const int64_t  now = esp_timer_get_time();
+    LOCK();
+    const bool live = keys_live_locked();
+    const int  r    = live ? btl_keys_key(&K.keys, op, released, now) : BTL_KEYS_NONE;
+    esp_bd_addr_t kb;
+    memcpy(kb, K.bda, 6);
+    const long gap = last_us ? (long)((now - last_us) / 1000) : -1;
+    last_us = now;
+    UNLOCK();
+    keys_send(r, kb);
+    /* Every key, as it came, for the bench: which, its press or its
+     * release, and how long after the one before. */
+    char op_s[8];
+    snprintf(op_s, sizeof op_s, "0x%02x", op);
+    link_log("AVRCP %s %s, %ld ms after the key before%s",
+             op == BTL_AVRC_FAST_FORWARD ? "FAST FORWARD" : op == BTL_AVRC_REWIND ? "REWIND" : op_s,
+             released ? "released" : "pressed", gap,
+             !live                ? ": not taken -- not the speaker-mic chosen, or its links not up"
+             : r == BTL_KEYS_DOWN ? ": PTT pressed"
+             : r == BTL_KEYS_UP   ? ": PTT released"
+                                  : "");
 }
 
 void hfp_av_audio(const uint8_t *bda, bool started)
@@ -1723,6 +1853,32 @@ void hfp_on_frame(uint8_t type, const uint8_t *p, uint16_t n)
         hfp_report_state();
         break;
     }
+    case BTL_CMD_PTT_KEYS: {
+        /* The knob's choice of a speaker-mic for its PTT keys, said after
+         * each hello and every 5 s: news only when it changes. A press
+         * held ends with it. AVRCP's target starts the first time one is
+         * chosen -- never before: a knob that never chooses one leaves
+         * this chip as it was. */
+        if (n < 7) break;
+        static const uint8_t zero[6];
+        const bool on = p[6] && !same(p, zero);
+        LOCK();
+        const bool news = on != K.on || (on && !same(K.bda, p));
+        esp_bd_addr_t was;
+        memcpy(was, K.bda, 6);
+        const int r = news ? btl_keys_drop(&K.keys) : BTL_KEYS_NONE;
+        if (news) {
+            K.on = on;
+            if (on) memcpy(K.bda, p, 6);
+        }
+        UNLOCK();
+        keys_send(r, was);
+        if (!news) break;
+        if (on && !a2dp_keys_start()) link_log("PTT keys: AVRCP's target did not start -- none taken");
+        if (on) link_log("PTT keys on for %s: its FAST FORWARD keys, its REWIND unkeys", bda_str(p, b));
+        else    link_log("PTT keys off");
+        break;
+    }
     default:
         break;
     }
@@ -1763,6 +1919,15 @@ void hfp_knob_hello(void)
     /* Started afresh, its VOLUME may be another: a speaker's is not the
      * knob's until it says it again. */
     a2dp_knob_started();
+    /* ...and its choice of a speaker-mic for its PTT keys: none until it
+     * says it again, as it does after its hello. A press held ends. */
+    LOCK();
+    const int r = btl_keys_drop(&K.keys);
+    esp_bd_addr_t was;
+    memcpy(was, K.bda, 6);
+    K.on = false;
+    UNLOCK();
+    keys_send(r, was);
 }
 
 /* 42 s, 17 min, 5 h 12 min. */
@@ -2071,6 +2236,69 @@ static void volume_tick(void)
     a2dp_tick(is ? name : NULL, is ? spk : NULL);
 }
 
+/* A speaker-mic's PTT keys, each tick: the press's heartbeat, or its end
+ * once its links are not all up; and the A2DP link its AVRCP comes over,
+ * opened from here -- 1.5 s after its hands-free link, again 5 s after it
+ * closes or goes unanswered, from the fourth try in a row every 30 s -- or
+ * let go, the keys off, or it no longer the one, for 12 s: a headset as
+ * before. */
+static void keys_tick(int64_t now)
+{
+    char          b[18];
+    esp_bd_addr_t kb, bda;
+    enum { KEEP, OPEN, CLOSE } act = KEEP;
+    int tries = 0;
+    LOCK();
+    const bool up = keys_up_locked();
+    memcpy(kb, K.bda, 6);
+    const int r = keys_live_locked() ? btl_keys_tick(&K.keys, now) : btl_keys_drop(&K.keys);
+    if (up != K.up) {
+        K.up       = up;
+        K.since_us = now;
+        if (up) {
+            K.av_tries   = 0;
+            K.next_av_us = 0;
+            /* Its A2DP up already, of its own opening: closed, and opened
+             * from here. */
+            K.redo = S.av == BTL_LINK_CONNECTED && same(S.av_conn, K.bda) && !K.av_mine;
+        }
+    }
+    if (up) {
+        if (K.redo && S.av == BTL_LINK_CONNECTED && same(S.av_conn, K.bda)) {
+            K.redo    = false;
+            K.closing = true;
+            act       = CLOSE;
+            memcpy(bda, S.av_conn, 6);
+        } else if (S.av == BTL_LINK_IDLE && now >= K.next_av_us && now - S.conn_us >= KEYS_AV_AFTER_US) {
+            S.av          = BTL_LINK_CONNECTING;
+            memcpy(S.av_conn, S.bda, 6);
+            S.av_since_us = now;
+            S.av_away     = false;
+            K.av_mine     = true;
+            tries         = ++K.av_tries;
+            K.next_av_us  = now + (K.av_tries > 3 ? KEYS_AV_SLOW_US : KEYS_AV_AGAIN_US);
+            act           = OPEN;
+            memcpy(bda, S.bda, 6);
+        }
+    } else if (K.av_mine && S.av == BTL_LINK_CONNECTED && now - K.since_us >= KEYS_LET_GO_US) {
+        K.av_mine = false;
+        act       = CLOSE;
+        memcpy(bda, S.av_conn, 6);
+    }
+    UNLOCK();
+    keys_send(r, kb);
+    if (r == BTL_KEYS_GONE) link_log("PTT keys: the press held ends -- the speaker-mic's links are not all up");
+    if (act == OPEN) {
+        if (tries == 1) link_log("%s: opening A2DP to it, never a stream, for its PTT keys", bda_str(bda, b));
+        if (tries == 4) link_log("%s: no A2DP for its PTT keys in three tries -- trying every 30 s", bda_str(bda, b));
+        a2dp_connect(bda);
+    }
+    if (act == CLOSE) {
+        link_log("%s: closing its A2DP%s", bda_str(bda, b), up ? ", to open it from here" : " -- its PTT keys are not wanted");
+        a2dp_disconnect(bda);
+    }
+}
+
 void hfp_tick(void)
 {
     char b[18];
@@ -2081,6 +2309,7 @@ void hfp_tick(void)
     delay_news();
     volume_tick();
     const int64_t now = esp_timer_get_time();
+    keys_tick(now);
     LOCK();
     /* A headset whose call's audio has stayed open: one for sure. Marked,
      * so that drops of its audio later -- a phone of its own taking it, say
