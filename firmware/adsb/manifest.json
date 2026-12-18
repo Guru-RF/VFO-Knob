@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-adsb",
-  "version": "1.34.0",
-  "file": "vfo-knob-adsb-1.34.0.bin",
-  "sha256": "c9bf4fe9ec3d02cefcc1b8cc5bbb6185d6c8f5e41c0e25d2b8131378788f5735",
+  "version": "1.35.0",
+  "file": "vfo-knob-adsb-1.35.0.bin",
+  "sha256": "d67226da8f9d201e38c42fc8c87ee65d42b126cc835ce770b9a11eb075320cb5",
   "size": 2756608
 }
