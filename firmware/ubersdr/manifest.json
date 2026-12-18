@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-ubersdr",
-  "version": "1.34.0",
-  "file": "vfo-knob-ubersdr-1.34.0.bin",
-  "sha256": "eb1b54e8847dae02d347f5ba0018f842af9ae83413754b343f1846fda53f4264",
+  "version": "1.35.0",
+  "file": "vfo-knob-ubersdr-1.35.0.bin",
+  "sha256": "0e748016c9fdb0c21e818f11a926deb276c1dd73e0822929bf53d7ba8f1cfd9c",
   "size": 2494464
 }
