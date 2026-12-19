@@ -40,6 +40,29 @@ DAX, transmit inhibit and the rest), `mic ...` -- is refused, loudly ("!!!").
                         answer at all -- an old radio, or one that does not
                         say, for a knob that must not ask
 
+The radio's own bands beyond HF and 6 m (GitHub #52): a FLEX-6700's 2 m, and
+the transverters SmartSDR's Xvtr tab has -- `sub xvtr all` brings them, in
+the form FlexLib reads ("xvtr 0 name=1296 rf_freq=1296.000000 if_freq=...
+is_valid=1"). `slice tune` takes a frequency the radio has a band for and
+refuses the rest (5000000C, out of range); on a band change the panadapter
+says which (band=, xvtr=), as SmartSDR's direct entry picks one (its guide,
+31.2): the band it is on if that one covers it, else the latest used. The
+transverters' edges are this mock's own, given with each: the real radio's
+status carries none. Synthetic, every one of them.
+    --model M           the model it announces (FLEX-6600); FLEX-6700: its
+                        receiver to 72 MHz, and its own 2 m, 135 to 165 MHz
+    --xvtr SPEC         a transverter, idx:name:rf:if:lo-hi[:flags] in MHz --
+                        flags i (not valid), r (receive only); again for more
+    --xvtr-later S      S seconds in: one added, the first removed, another
+                        made not valid
+    --xvtr-junk         statuses no transverter has: malformed, partial, too
+                        many, too long, two on one frequency
+    --forget-xvtr N     transverter N deleted while the knob is away
+                        (with --drop-after): the next session has none of it
+    --model-after-drop M  another model at the address after the drop
+Whatever would set a transverter up, or move a band by its button -- `xvtr
+create|remove|set`, `display pan set ... band=` -- is refused, loudly.
+
 As a FLEX-6600 does (AetherSDR #1871), `memory apply` sets the slice's
 repeater direction, offset and tone but leaves tx_offset_freq -- what moves
 the transmitter -- as it was: a client sets that itself. Every change to it
@@ -109,6 +132,96 @@ MEMORIES = [
 
 def log(*a):
     print(f"[{time.strftime('%H:%M:%S')}]", *a, flush=True)
+
+
+# --- the radio's bands: its own, and its transverters (GitHub #52) ----------
+
+XVTRS = {}                         # idx -> dict, as --xvtr gives them
+PAN = {"band": "20", "xvtr": ""}   # the band the panadapter is on
+RECENT = []                        # bands by their latest use, the latest last
+
+
+def xvtr_spec(spec):
+    """idx:name:rf:if:lo-hi[:flags] -> its record."""
+    p = spec.split(":")
+    lo, hi = (float(v) for v in p[4].split("-"))
+    flags = p[5] if len(p) > 5 else ""
+    return int(p[0]), {"name": p[1], "rf": p[2], "if": p[3], "lo": lo, "hi": hi,
+                       "valid": "i" not in flags, "rx_only": "r" in flags, "order": int(p[0])}
+
+
+def xvtr_status(idx, x):
+    return (f"xvtr {idx} name={x['name'].replace(' ', DEL)} rf_freq={float(x['rf']):.6f} "
+            f"if_freq={float(x['if']):.6f} lo_error=0.000000 max_power=0.0 rx_gain=0.0 "
+            f"order={x['order']} rx_only={int(x['rx_only'])} is_valid={int(x['valid'])} "
+            f"preferred=0 two_meter_int=0")
+
+
+def native_top():
+    return 72.0 if ARGS.model == "FLEX-6700" else 54.0
+
+
+def bands_for(mhz):
+    """Every band that covers a frequency, as (band, xvtr name)."""
+    out = []
+    if 0.03 <= mhz <= native_top():
+        out.append(("20" if mhz < 54.0 else "4", ""))
+    if ARGS.model == "FLEX-6700" and 135.0 <= mhz <= 165.0:
+        out.append(("2", ""))
+    for idx, x in sorted(XVTRS.items()):
+        if x["valid"] and x["lo"] <= mhz <= x["hi"]:
+            out.append((f"x{idx}", x["name"]))
+    return out
+
+
+def on_band(band):
+    """The panadapter on a band: said to everyone, as the radio says it."""
+    if band in RECENT:
+        RECENT.remove(band)
+    RECENT.append(band)
+    if (PAN["band"], PAN["xvtr"]) == band:
+        return
+    PAN["band"], PAN["xvtr"] = band
+    owner = STATION if ARGS.station else HANDLE0
+    to_all(f"display pan 0x40000000 client_handle=0x{owner:08X} center={SLICE['RF_frequency']} "
+           f"band={band[0]} xvtr={band[1].replace(' ', DEL)}")
+    log(f"band: {band[0]}" + (f", transverter {band[1]}" if band[1] else ""))
+
+
+def xvtr_junk(c, h):
+    """--xvtr-junk: what no transverter's status should be, and what one
+    may yet be -- in parts, too many, too long, two on one frequency."""
+    lines = [
+        "xvtr", "xvtr abc name=x is_valid=1", "xvtr -1 name=x rf_freq=500 is_valid=1",
+        "xvtr 300 name=y rf_freq=500 is_valid=1", "xvtr 5 rf_freq=nan is_valid=1",
+        "xvtr 6 name=VERYLONGNAME rf_freq=903.000000 if_freq=28.000000 is_valid=1",
+        "xvtr 7 name=P", "xvtr 8 name=144A rf_freq=144.000000 if_freq=28.000000 is_valid=1",
+        "xvtr 9 name=144B rf_freq=144.000000 if_freq=28.000000 is_valid=1",
+        "xvtr 4 rf_freq=-1296 is_valid=1", "xvtr 3 rf_freq=1e3 is_valid=1",
+        "xvtr 2 name=\x01\x02 rf_freq=2304 is_valid=T",
+    ]
+    for line in lines:
+        status(c, h, line)
+    for i in range(10, 30):                        # more than the knob keeps
+        status(c, h, f"xvtr {i} name=J{i} rf_freq={300 + i}.000000 if_freq=28.000000 is_valid=1")
+    status(c, h, "xvtr 1 name=" + "L" * 9000 + " rf_freq=1300 is_valid=1")   # past a line's room
+    log("transverters: junk sent")
+
+
+def pick_band(mhz):
+    """SmartSDR's direct entry (its guide, 31.2): the band the panadapter is
+    on if it covers the frequency; else the latest used that does; else the
+    first. None: no band, and the tune refused."""
+    can = bands_for(mhz)
+    if not can:
+        return None
+    here = (PAN["band"], PAN["xvtr"])
+    if here in can:
+        return here
+    for b in reversed(RECENT):
+        if b in can:
+            return b
+    return can[0]
 
 
 def kvline(d, skip=()):
@@ -195,7 +308,7 @@ def info(c, h, seq):
     log(f"!!! 'info': the knob asked the radio's particulars (software_ver {v})")
     if v == "silent":
         return
-    pairs = ['model="FLEX-6600"', 'chassis_serial="1919-1212-6600-0001"', 'name="Mock Flex"',
+    pairs = [f'model="{ARGS.model}"', 'chassis_serial="1919-1212-6600-0001"', 'name="Mock Flex"',
              'gps="Not Present"', "atu_present=0", "num_scu=2", "num_slice=4", "num_tx=1"]
     if v != "none":
         pairs.append(f"software_ver={v}")
@@ -210,6 +323,10 @@ def forbidden(w):
         return "a transmit setting (VOX, DAX, inhibit, ...)"
     if w[0] == "mic":
         return "a microphone setting"
+    if w[0] == "xvtr":
+        return "a transverter's setup (GitHub #52: never the knob's)"
+    if w[:3] == ["display", "pan", "set"] and any(k.startswith("band=") for k in w[3:]):
+        return "a band button (GitHub #52: the knob tunes, the radio picks the band)"
     return None
 
 
@@ -256,9 +373,18 @@ def command(c, h, seq, cmd):
         status(c, h, slice_status())
     elif cmd == "sub pan all":
         send(c, ok)
-        status(c, h, f"display pan 0x40000000 client_handle=0x{HANDLE0:08X} x_pixels=50 y_pixels=20 "
-                     f"center=14.200000 bandwidth=0.200000 rfgain=8 rxant=ANT1 waterfall=0x42000000 "
+        owner = STATION if ARGS.station else HANDLE0
+        status(c, h, f"display pan 0x40000000 client_handle=0x{owner:08X} x_pixels=50 y_pixels=20 "
+                     f"center={SLICE['RF_frequency']} bandwidth=0.200000 rfgain=8 rxant=ANT1 waterfall=0x42000000 "
+                     f"band={PAN['band']} xvtr={PAN['xvtr'].replace(' ', DEL)} "
                      f"ant_list=ANT1,ANT2,RX_A,RX_B,XVTA,XVTB")
+    elif cmd == "sub xvtr all":
+        send(c, ok)
+        for idx, x in sorted(XVTRS.items()):
+            status(c, h, xvtr_status(idx, x))
+        if ARGS.xvtr_junk:
+            xvtr_junk(c, h)
+        log(f"transverters: {len(XVTRS)} sent")
     elif cmd == "sub tx all":
         send(c, ok)
         # The interlock as it is: another station's over, when there is one.
@@ -315,10 +441,18 @@ def command(c, h, seq, cmd):
         # The radio does not echo a client's own settings to it: to the others.
         to_all(f"slice 0 " + " ".join(w[3:]), exclude=c)
     elif w[:2] == ["slice", "tune"] and len(w) >= 4:
-        SLICE["RF_frequency"] = f"{float(w[3]):.6f}"
-        log(f"slice tune: {SLICE['RF_frequency']} MHz")
-        transmits("slice tune")
-        send(c, ok)
+        band = pick_band(float(w[3]))
+        if band is None:
+            log(f"slice tune: {w[3]} MHz refused, no band there")
+            send(c, f"R{seq}|5000000C|")
+        else:
+            SLICE["RF_frequency"] = f"{float(w[3]):.6f}"
+            log(f"slice tune: {SLICE['RF_frequency']} MHz")
+            transmits("slice tune")
+            send(c, ok)
+            # The others hear of it; the sender does not (flex_client.c).
+            to_all(f"slice 0 RF_frequency={SLICE['RF_frequency']}", exclude=c)
+            on_band(band)
     else:
         send(c, ok)
     if w and w[0] not in ("ping",):
@@ -357,6 +491,11 @@ def client_thread(c, addr):
 
 def drop(c):
     log("dropped the knob's connection (--drop-after)")
+    if ARGS.forget_xvtr >= 0 and XVTRS.pop(ARGS.forget_xvtr, None):
+        log(f"transverter {ARGS.forget_xvtr} deleted while the knob is away (--forget-xvtr)")
+    if ARGS.model_after_drop:
+        ARGS.model = ARGS.model_after_drop
+        log(f"the radio at this address is now a {ARGS.model} (--model-after-drop)")
     try:
         c.shutdown(socket.SHUT_RDWR)
     except OSError:
@@ -367,7 +506,7 @@ def discovery_packet(host, port):
     """A VITA-49 extension-data packet with a stream id and a class id --
     FlexRadio's OUI, packet class 0xFFFF -- and the radio's key=value text,
     NUL-padded to whole words, as SmartSDR sends it."""
-    text = (f"discovery_protocol_version=3.0.0.2 model=FLEX-6600 serial=1919-1212-6600-0001 "
+    text = (f"discovery_protocol_version=3.0.0.2 model={ARGS.model} serial=1919-1212-6600-0001 "
             f"version=4.2.20.41343 nickname=Mock{DEL}Flex callsign=ON6URE ip={host} port={port} "
             f"status=Available inuse_ip= inuse_host= max_licensed_version=v4 radio_license_id=00 "
             f"fpc_mac= wan_connected=1 licensed_clients=2 available_clients=1 max_panadapters=4 "
@@ -392,6 +531,25 @@ def announce(to, port, api_host, api_port):
     while True:
         s.sendto(discovery_packet(ip, api_port), (to, port))
         time.sleep(1.0)
+
+
+def xvtr_changes():
+    time.sleep(ARGS.xvtr_later)
+    x = {"name": "2400", "rf": "2400", "if": "144", "lo": 2400.0, "hi": 2402.0, "valid": True,
+         "rx_only": False, "order": 3}
+    XVTRS[3] = x
+    to_all(xvtr_status(3, x))
+    log("transverter 3 added (2400)")
+    first = min(XVTRS)
+    XVTRS.pop(first)
+    to_all(f"xvtr {first} in_use=0")
+    log(f"transverter {first} removed")
+    for idx, x in sorted(XVTRS.items()):
+        if idx != 3:
+            x["valid"] = False
+            to_all(f"xvtr {idx} is_valid=0")
+            log(f"transverter {idx} no longer valid")
+            break
 
 
 def changes():
@@ -426,7 +584,16 @@ def main():
     p.add_argument("--drop-after", type=float, default=0)
     p.add_argument("--station", action="store_true")
     p.add_argument("--fw-version", default="4.2.20.41343")
+    p.add_argument("--model", default="FLEX-6600")
+    p.add_argument("--xvtr", action="append", default=[])
+    p.add_argument("--xvtr-later", type=float, default=0)
+    p.add_argument("--xvtr-junk", action="store_true")
+    p.add_argument("--forget-xvtr", type=int, default=-1)
+    p.add_argument("--model-after-drop", default="")
     ARGS = p.parse_args()
+    for spec in ARGS.xvtr:
+        idx, x = xvtr_spec(spec)
+        XVTRS[idx] = x
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((ARGS.host, ARGS.port))
@@ -437,6 +604,8 @@ def main():
         threading.Thread(target=announce, args=(ARGS.to, ARGS.to_port, ARGS.host, port), daemon=True).start()
     if ARGS.change_after:
         threading.Thread(target=changes, daemon=True).start()
+    if ARGS.xvtr_later:
+        threading.Thread(target=xvtr_changes, daemon=True).start()
     try:
         while True:
             c, addr = srv.accept()

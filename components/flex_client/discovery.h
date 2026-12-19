@@ -26,6 +26,11 @@ bool      disc_lan_get(int i, flex_disc_t *out);
 /* ...its name on the dial: its nickname, else its model -- 15 characters. */
 bool      disc_lan_name(int i, char *name, size_t cap);
 
+/* The model the radio at this address announces ("FLEX-6700"), configured
+ * or not -- the flex client's, for the radio's own bands (GitHub #52): false
+ * while none heard lately says it. */
+bool      disc_model_at(const char *ip, char *model, size_t cap);
+
 /* That one into the configured list -- where a new knob has none yet, in
  * place of its empty entry -- and in use from the next boot. */
 esp_err_t disc_lan_use(int i);

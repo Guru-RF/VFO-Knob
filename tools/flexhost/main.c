@@ -48,6 +48,32 @@
  *   flexhost micbadkept <port> <log> a name no profile can have, kept by hand:
  *                                    left out, the radio's default shown
  *
+ * The radio's own bands beyond HF and 6 m (GitHub #52): a FLEX-6700's 2 m
+ * and the transverters SmartSDR has -- chosen, dialled, refused, read back
+ * to the Hz into GHz -- and nothing but `slice tune` sent for any of it: no
+ * key, no transverter's setup, no band button, no antenna, no power. The
+ * model is the one the mock announces (--announce), heard as the knob hears
+ * it. Synthetic, all of it: the transverters' edges are the mock's own.
+ *
+ *   flexhost xvtr6700 <port> <log>   a FLEX-6700 with two transverters and
+ *                                    one not valid: its 2 m and theirs offered,
+ *                                    each tuned, dialled to its edge, refused
+ *                                    past it, in a gap, past the face; 10368.1
+ *                                    MHz to the Hz; no key there; HF as ever
+ *   flexhost xvtr6600 <port> <log>   a FLEX-6600, none: nothing offered, 2 m
+ *                                    refused and the dial back where it was
+ *   flexhost xvtrlive <port> <log>   one added, one removed, one made not
+ *                                    valid, on the air: the list follows,
+ *                                    the slice stays where the radio has it
+ *   flexhost xvtrjunk <port> <log>   statuses malformed, partial, too many,
+ *                                    too long, two on one frequency
+ *   flexhost xvtrdrop <port> <log>   a new session after a drop: one deleted
+ *                                    meanwhile, another model at the address
+ *   flexhost xvtrbound <port> <log>  the dial for another station: its slice
+ *                                    tuned to a transverter, no other made
+ *   flexhost xvtrother <port> <log>  another station puts the slice on 23 cm:
+ *                                    the dial goes on from there, not to 54 MHz
+ *
  * Each check prints PASS or FAIL; the exit status counts the failures. */
 #include <stdarg.h>
 #include <stdio.h>
@@ -59,7 +85,9 @@
 #include <netinet/in.h>
 
 #include "esp_http_server.h"
+#include "flex_bands.h"
 #include "kvstore.h"
+#include "ptt_fsm.h"
 #include "radio.h"
 
 size_t radio_web_endpoints(const httpd_uri_t **out);
@@ -109,16 +137,113 @@ static int mock_count(const char *needle)
     for (const char *p = mock_text(); (p = strstr(p, needle)); p++) k++;
     return k;
 }
-/* Where a needle first is in the mock's log: its offset, or -1. */
+/* Where a needle first is in the mock's log: its offset, or -1 -- or the
+ * first from an offset on. */
 static long mock_at(const char *needle)
 {
     const char *t = mock_text(), *p = strstr(t, needle);
+    return p ? (long)(p - t) : -1;
+}
+static long mock_at_from(long from, const char *needle)
+{
+    const char *t = mock_text();
+    if (from < 0 || from > (long)strlen(t)) return -1;
+    const char *p = strstr(t + from, needle);
     return p ? (long)(p - t) : -1;
 }
 
 static radio_status_t s;
 static radio_status_t *st(void) { radio_get_status(&s); return &s; }
 static void ms(int n) { usleep((useconds_t)n * 1000); }
+
+/* ---- the radio's own bands (GitHub #52) ---- */
+static flex_band_t s_b[FLEX_BANDS_MAX];
+static int s_nb;
+static int bands(void) { return s_nb = flex_bands(s_b, FLEX_BANDS_MAX); }
+static bool band_is(int i, const char *name, long long hz, bool own)
+{
+    return i < s_nb && !strcmp(s_b[i].name, name) && (long long)s_b[i].hz == hz && s_b[i].own == own;
+}
+static void bands_dump(const char *when)
+{
+    bands();
+    printf("  [%s] %d band(s):", when, s_nb);
+    for (int i = 0; i < s_nb; i++)
+        printf(" %s@%lld%s%s", s_b[i].name, (long long)s_b[i].hz, s_b[i].own ? "(own)" : "",
+               s_b[i].shared ? "(shared)" : "");
+    printf("\n");
+    fflush(stdout);
+}
+static bool wait_bands(int n, int ms_max)
+{
+    for (int t = 0; t < ms_max; t += 50) { if (bands() == n) return true; ms(50); }
+    return false;
+}
+static const char *band_now(void)
+{
+    static char n[FLEX_BAND_NAME];
+    flex_band_now(n, sizeof n);
+    return n;
+}
+static bool wait_band_now(const char *name, int ms_max)
+{
+    for (int t = 0; t < ms_max; t += 50) { if (!strcmp(band_now(), name)) return true; ms(50); }
+    return false;
+}
+static bool wait_f(long long hz, int ms_max)
+{
+    for (int t = 0; t < ms_max; t += 20) { if ((long long)st()->f_display == hz) return true; ms(20); }
+    return false;
+}
+/* Asked for, as the band chooser asks: there, and the radio's answer in. */
+static void go(long long hz) { radio_goto_freq(hz); ms(400); }
+/* The dial turned, one detent at a time, as a hand turns it. */
+static void turn(int detents, int32_t step)
+{
+    for (int i = 0; i < (detents < 0 ? -detents : detents); i++) {
+        radio_tune_by(detents < 0 ? -1 : 1, 1, step);
+        ms(80);
+    }
+    ms(400);
+}
+/* The mock's log as it is now: where the knob's next commands will be. */
+static long mock_len(void) { return (long)strlen(mock_text()); }
+/* Every command the knob sent from `from` on is `slice tune <slice> <MHz>`:
+ * how many, or -1 at the first that is not (printed). */
+static int only_tunes(long from, int slice)
+{
+    const char *t = mock_text();
+    if (from > (long)strlen(t)) return -1;
+    char want[32];
+    snprintf(want, sizeof want, "slice tune %d ", slice);
+    int k = 0;
+    for (const char *p = t + from; (p = strstr(p, "<- C")); p++) {
+        const char *c = strchr(p, '|');
+        if (!c) break;
+        c++;
+        if (strncmp(c, want, strlen(want)) != 0) {
+            const char *e = strchr(c, '\n');
+            printf("  not a tune: %.*s\n", (int)(e ? e - c : 60), c);
+            return -1;
+        }
+        k++;
+    }
+    return k;
+}
+/* Nothing of a transmitter, a transverter's setup or a band button, ever. */
+static void never_keyed(void)
+{
+    check(!mock_has("|xmit") && !mock_has("|transmit") && !mock_has("|atu"),
+          "never keyed, never a tune carrier or a tuner: %d %d %d",
+          mock_count("|xmit"), mock_count("|transmit"), mock_count("|atu"));
+    check(mock_count("|xvtr ") == 0 && !mock_has("band="),
+          "never a transverter's setup or a band button (%d)", mock_count("|xvtr "));
+    check(!mock_has("|slice set 0 rxant") && !mock_has("|slice set 0 txant"), "never an antenna");
+    check(!mock_has("|slice set") || mock_count("|slice set") == mock_count("|slice set 0 tx=1") +
+              mock_count("|slice set 0 active=1"), "never a slice's setting: %d", mock_count("|slice set"));
+    check(!mock_has("!!!"), "the mock saw nothing amiss");
+}
+static bool xvtr_scenario(const char *sc) { return strncmp(sc, "xvtr", 4) == 0; }
 
 static bool wait_log(const char *needle, int ms_max)
 {
@@ -227,7 +352,7 @@ int main(int argc, char **argv)
     else if (mic_scenario(sc)) keep("micprof", "VFO-Knob");
     radio_start("127.0.0.1", (uint16_t)port, "", "");
     int t = 0;
-    if (!strcmp(sc, "micbound")) {
+    if (!strcmp(sc, "micbound") || !strcmp(sc, "xvtrbound")) {
         /* Asked: our own station, or the dial for thinkstation -- the dial. */
         while (!st()->n_choices && t < 5000) { ms(50); t += 50; }
         check(s.n_choices == 2, "asked: own, or the dial for the station (%u choices)", s.n_choices);
@@ -339,8 +464,10 @@ int main(int argc, char **argv)
         dump("refused");
         check(wait_log("tuned there by hand", 1500), "refused apply: tuned by hand");
         ms(300);
-        check(mock_at("slice tune 0 14.074000") >= 0 &&
-              mock_at("slice tune 0 14.074000") < mock_at("C27|slice set 0 repeater_offset_dir=simplex"),
+        /* (The command after the tune: not its number, which a command
+         * more at the start -- `sub xvtr all` -- moves on.) */
+        const long tuned = mock_at("slice tune 0 14.074000");
+        check(tuned >= 0 && mock_at_from(tuned, "|slice set 0 repeater_offset_dir=simplex") > tuned,
               "...tuned, then its shift and tone set");
         /* The refused memory with a shift: tuned by hand, shift and tone too. */
         for (int i = 0; i < 6 && st()->mem_duplex == 0; i++) { radio_tune_by(1, 1, 100); ms(400); }
@@ -476,6 +603,178 @@ int main(int argc, char **argv)
         dump("after other");
         check(fh_logged("elsewhere: memory mode left"), "tuned elsewhere: memory mode left");
     }
+    if (!strcmp(sc, "xvtr6700")) {
+        check(wait_bands(3, 6000), "a FLEX-6700, heard: its 2 m and two transverters offered");
+        bands_dump("6700");
+        check(band_is(0, "2m", 144200000, true) && !s_b[0].shared, "...its own 2 m, at 144.200");
+        check(band_is(1, "1296", 1296000000LL, false) && band_is(2, "10G", 10368000000LL, false),
+              "...1296 and 10G, by frequency, not the one SmartSDR calls not valid");
+        check(fh_logged("FLEX-6700"), "...the model in the log");
+        const uint32_t seq0 = flex_bands_seq();
+        const long from = mock_len();
+        const uint32_t permit_hf = st()->permit;
+        check(permit_hf & PERMIT_BAND, "on 20 m the knob may key, as ever (permit 0x%03lx)", (unsigned long)permit_hf);
+        /* HF and 6 m: as ever, the dial stops at 54 MHz. */
+        go(53999000);
+        turn(5, 1000);
+        check(wait_f(54000000, 1000) && mock_has("slice tune 0 54.000000") && !mock_has("slice tune 0 54.001"),
+              "6 m: the dial stops at 54.000, as ever (%lld)", (long long)st()->f_display);
+        /* The 6700's 2 m, by the chooser, and the dial on it. */
+        go(144200000);
+        check(wait_f(144200000, 1000) && mock_has("slice tune 0 144.200000") && mock_has("band: 2"),
+              "2 m chosen: 144.200, the radio on its own 2 m");
+        check(!strcmp(band_now(), ""), "...no transverter's name: '%s'", band_now());
+        turn(10, 1000);
+        check(wait_f(144210000, 1000) && mock_has("slice tune 0 144.210000"),
+              "the dial on 2 m: 144.210, not back to 54 MHz (%lld)", (long long)st()->f_display);
+        go(164999000);
+        turn(5, 1000);
+        check(wait_f(165000000, 1000) && !mock_has("slice tune 0 165.001"),
+              "...stops at 165.000, the receiver's top (%lld)", (long long)st()->f_display);
+        check(!(st()->permit & PERMIT_BAND) && !strcmp(s.tx_why, "LISTEN ONLY"),
+              "...and the knob does not key there: '%s'", s.tx_why);
+        /* A transverter, by the chooser: its RF, the radio on it. */
+        go(1296000000);
+        check(wait_f(1296000000, 1000) && mock_has("slice tune 0 1296.000000") && wait_band_now("1296", 1000),
+              "1296 chosen: 1296.000, the radio on the transverter '%s'", band_now());
+        turn(1, 1000);
+        check(wait_f(1296001000, 1000) && mock_has("slice tune 0 1296.001000"), "the dial on it: 1296.001");
+        go(1299999000);
+        turn(1, 1000);
+        check(wait_f(1300000000, 1000) && mock_has("slice tune 0 1300.000000"), "...up to its edge, 1300.000");
+        const uint32_t notes = st()->note_seq;
+        turn(1, 1000);
+        check(mock_has("slice tune: 1300.001000 MHz refused") && wait_f(1300000000, 1500),
+              "...past it refused, and the dial back on 1300.000 (%lld)", (long long)st()->f_display);
+        check(st()->note_seq != notes && !strcmp(s.note, "OUT OF RANGE"), "...said: '%s'", s.note);
+        /* A gap between bands: refused, the dial back. */
+        go(2000000000LL);
+        check(mock_has("slice tune: 2000.000000 MHz refused") && wait_f(1300000000, 1500),
+              "2000 MHz, on no band: refused, the dial back on 1300.000 (%lld)", (long long)st()->f_display);
+        /* 10 GHz, to the Hz. */
+        go(10368100000LL);
+        check(wait_f(10368100000LL, 1000) && mock_has("slice tune 0 10368.100000") && wait_band_now("10G", 1000),
+              "10G chosen at 10368.100: exactly, '%s'", band_now());
+        radio_set_step(100);
+        turn(1, 100);
+        check(wait_f(10368100100LL, 1000) && mock_has("slice tune 0 10368.100100"), "...and 100 Hz up: 10368.100100");
+        /* Past the face's last digit: nothing asked. */
+        const int sent = mock_count("|slice tune");
+        go(100000000000LL);
+        check(mock_count("|slice tune") == sent && (long long)st()->f_display == 10368100100LL,
+              "100 GHz, past the face: nothing sent, the dial where it was");
+        const int tunes = only_tunes(from, 0);
+        check(tunes > 0, "every command for all of it a `slice tune 0` (%d)", tunes);
+        /* No key on a transverter, nor a tune carrier, nor a tuner. */
+        const long before_key = mock_len();
+        const uint32_t refusals = st()->ptt_refusals;
+        radio_ptt_key();
+        ms(300);
+        radio_tune();
+        ms(300);
+        radio_atu_tune();
+        ms(300);
+        const radio_status_t *k = st();               /* (read before the message is) */
+        check(k->ptt_refusals >= refusals + 2 && !strcmp(k->tx_why, "LISTEN ONLY"),
+              "on 10G the knob refuses its key and its tune carrier: %u refusals, '%s'",
+              (unsigned)(k->ptt_refusals - refusals), k->tx_why);
+        check(only_tunes(before_key, 0) == 0, "...and sends nothing for them");
+        check(fh_logged("PTT REFUSED") && fh_logged("listens only"), "...said in the log");
+        /* Back to 20 m: as ever. */
+        go(14100000);
+        check(wait_f(14100000, 1000) && wait_band_now("", 1000), "back to 20 m, no transverter");
+        check(st()->permit == permit_hf, "...the knob's permits as they were on 20 m (0x%03lx)", (unsigned long)s.permit);
+        check(flex_bands_seq() == seq0 && bands() == 3, "the list the same all along");
+        never_keyed();
+    } else if (!strcmp(sc, "xvtr6600")) {
+        check(wait_log("FLEX-6600", 6000), "a FLEX-6600, heard");
+        ms(1500);
+        check(bands() == 0, "nothing offered beyond its HF and 6 m: %d", s_nb);
+        const long from = mock_len();
+        const long long f0 = (long long)st()->f_display;
+        go(144200000);
+        check(mock_has("slice tune: 144.200000 MHz refused") && wait_f(f0, 1500),
+              "2 m asked of a 6600: refused, the dial back on %lld (%lld)", f0, (long long)st()->f_display);
+        check(!strcmp(st()->note, "OUT OF RANGE"), "...said: '%s'", s.note);
+        turn(10, 100);
+        check(wait_f(f0 + 1000, 1000), "20 m: the dial as ever (%lld)", (long long)st()->f_display);
+        go(53990000);
+        turn(20, 1000);
+        check(wait_f(54000000, 1000) && !mock_has("slice tune 0 54.001"), "6 m: stops at 54.000 as ever");
+        check(only_tunes(from, 0) > 0, "nothing but `slice tune 0` for it");
+        never_keyed();
+    } else if (!strcmp(sc, "xvtrlive")) {
+        check(wait_bands(2, 6000), "a FLEX-6600 with 1296 and 10G");
+        bands_dump("before");
+        const uint32_t seq0 = flex_bands_seq();
+        go(1296100000);
+        check(wait_f(1296100000, 1000) && wait_band_now("1296", 1000), "on 1296.100, the transverter 1296");
+        check(wait_mock("transverter 1 no longer valid", 8000), "one added, one removed, one made not valid");
+        ms(500);
+        bands_dump("after");
+        check(s_nb == 1 && band_is(0, "2400", 2400000000LL, false) && flex_bands_seq() != seq0,
+              "the list follows: 2400 alone");
+        check((long long)st()->f_display == 1296100000, "the slice where the radio has it: %lld",
+              (long long)s.f_display);
+        turn(1, 1000);
+        check(mock_has("slice tune: 1296.101000 MHz refused") && wait_f(1296100000, 1500),
+              "the dial past what the radio has now: refused, back on 1296.100");
+        never_keyed();
+    } else if (!strcmp(sc, "xvtrjunk")) {
+        ms(3000);
+        bands_dump("junk");
+        check(st()->link == RADIO_LINK_READY, "the link as it was");
+        check(s_nb == 11, "what makes sense offered, the rest not: %d", s_nb);
+        check(band_is(0, "144A", 144000000, false) && s_b[0].shared, "two on 144: once, shared");
+        bool vl = false, nameless = false;
+        for (int i = 0; i < s_nb; i++) {
+            if (!strcmp(s_b[i].name, "VERYLON") && s_b[i].hz == 903000000) vl = true;
+            if (!strcmp(s_b[i].name, "2304") && s_b[i].hz == 2304000000LL) nameless = true;
+        }
+        check(vl && nameless, "a name cut to fit; one with none, by its MHz");
+        check(fh_logged("more transverters than the knob keeps"), "too many: said");
+        never_keyed();
+    } else if (!strcmp(sc, "xvtrdrop")) {
+        check(wait_bands(3, 6000), "a FLEX-6700 with two transverters");
+        go(1296000000);
+        check(wait_band_now("1296", 1500), "on 1296");
+        check(wait_mock("dropped the knob's connection", 9000), "the connection dropped");
+        int k = 0;
+        while ((mock_count("|client gui") < 2 || st()->link != RADIO_LINK_READY) && k < 12000) { ms(100); k += 100; }
+        check(mock_count("|client gui") == 2 && st()->link == RADIO_LINK_READY, "a new session");
+        check(mock_count("|sub xvtr all") == 2, "the transverters asked again");
+        check(wait_bands(1, 6000), "the list afresh: %d", bands());
+        bands_dump("new session");
+        check(band_is(0, "1296", 1296000000LL, false), "...1296 alone: no 2m on the FLEX-6600 there now, no 10G");
+        check(wait_band_now("1296", 1500) && wait_f(1296000000, 1500), "the slice on 1296, as the radio says");
+        never_keyed();
+    } else if (!strcmp(sc, "xvtrbound")) {
+        check(mock_has("|client bind client_id=11111111-2222-4333-8444-555555555555"), "the dial for thinkstation");
+        check(wait_bands(2, 6000), "a FLEX-6700 with 1296");
+        const long from = mock_len();
+        go(1296000000);
+        check(wait_f(1296000000, 1000) && mock_has("slice tune 0 1296.000000") && wait_band_now("1296", 1500),
+              "its slice on 1296: '%s'", band_now());
+        turn(2, 1000);
+        check(wait_f(1296002000, 1000), "the dial on it");
+        check(only_tunes(from, 0) > 0, "the station's slice 0 alone tuned");
+        check(!mock_has("|slice create") && !mock_has("|display panafall create"), "no slice, no panadapter of our own");
+        never_keyed();
+    } else if (!strcmp(sc, "xvtrother")) {
+        check(wait_bands(2, 6000), "a FLEX-6700 with 1296");
+        const long from = mock_len();
+        other_station(port, "slice tune 0 1296.100000");
+        check(wait_f(1296100000, 3000) && wait_band_now("1296", 1500),
+              "another station put the slice on 1296.100: the dial follows, '%s'", band_now());
+        turn(1, 1000);
+        check(wait_f(1296101000, 1000) && mock_has("slice tune 0 1296.101000") && !mock_has("slice tune 0 54.000000"),
+              "the dial on from there: 1296.101, not 54 MHz (%lld)", (long long)st()->f_display);
+        check(only_tunes(from, 0) > 0, "nothing but `slice tune 0` sent");
+        never_keyed();
+    }
+    if (xvtr_scenario(sc))
+        check(mock_count("|sub xvtr all") == mock_count("|client gui") + mock_count("|client bind"),
+              "the transverters asked once a session, read only: %d", mock_count("|sub xvtr all"));
     /* Every scenario: the page's endpoints as the firmware composes them --
      * SmartLink's four and discovery's one (stood in for by stubs.c, as
      * many as smartlink.c and discovery.c have), then the MIC profile

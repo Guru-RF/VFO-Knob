@@ -106,8 +106,11 @@ static const char *TAG = "flex";
 #define PONG_FRESH_MS  3000
 #define SEND_MS        50            /* tune sets, while turning */
 #define QUIET_MS       300           /* then a status may move the dial */
-#define F_MIN          30000LL       /* the FLEX-6000s receive 30 kHz... */
-#define F_MAX          54000000LL    /* ...to 54 MHz */
+/* Where the dial goes: 30 kHz to 54 MHz on HF and 6 m, as ever -- and above,
+ * on a FLEX-6700's own 2 m and the transverters' bands, as flex_parse.h's
+ * flex_dial_bounds() says (GitHub #52). */
+#define N_TUNES        8             /* our tunes the radio has not answered yet */
+#define MODEL_MS       1000          /* the model the radio announces, looked up */
 #define LINE_CAP       8192          /* the longest status line kept */
 #define N_METERS       64
 #define N_PENDING      32
@@ -195,6 +198,17 @@ typedef struct {
      * dial asked for, by place in those lists, -1 none. */
     char       rxant[8], txant[8], ants[40], tx_ants[32];
     int8_t     pending_rxant, pending_txant;
+    /* The radio's own bands beyond HF and 6 m (GitHub #52): its model as it
+     * announces itself, the transverter the slice's panadapter is on, and the
+     * chooser's list from them. Where the radio last said, or took, the
+     * slice is: a tune it refuses brings the dial back there. Whether the
+     * knob may key where the dial is: HF and 6 m alone (flex_tx_here). */
+    char       model[16];
+    char       xvtr_now[FLEX_BAND_NAME];
+    flex_band_t bands[FLEX_BANDS_MAX];
+    uint8_t    n_bands;
+    uint32_t   bands_seq;
+    int64_t    f_radio;
 } state_t;
 
 enum { KIND_VOICE = 0, KIND_TUNE, KIND_ATU };
@@ -218,7 +232,7 @@ typedef struct {
 typedef enum {
     P_NONE = 0, P_PING, P_GUI, P_BIND, P_UDPPORT, P_SLICE_LIST, P_PAN_CREATE, P_SLICE_CREATE,
     P_CLIENT_IP,
-    P_RFGAIN_INFO, P_RX_STREAM, P_TX_STREAM, P_XMIT_ON, P_MEM_APPLY,
+    P_RFGAIN_INFO, P_RX_STREAM, P_TX_STREAM, P_XMIT_ON, P_MEM_APPLY, P_TUNE,
 } pend_t;
 
 /* The session: owned by the task, never touched from outside -- save the
@@ -297,6 +311,18 @@ EXT_RAM_BSS_ATTR static struct {
     uint16_t   mem_applying;
     bool       mem_active_sent;      /* our slice made the active one, this time */
     bool       mem_full_said;
+    /* The radio's transverters, as `sub xvtr all` says them (GitHub #52);
+     * each panadapter's, by the name it says it is on; our tunes not yet
+     * answered, by command number, the latest last. */
+    flex_xvtr_t xv[FLEX_XVTR_MAX];
+    int        n_xv;
+    bool       xv_full_said;
+    struct { uint32_t id; char xvtr[FLEX_BAND_NAME]; } pans[N_SLC];
+    uint8_t    n_pans;
+    struct { uint32_t seq; int64_t hz; } tunes[N_TUNES];
+    uint32_t   tune_last;
+    uint8_t    tune_at;
+    uint32_t   t_model;
 } C;
 
 /* What the other tasks asked for, carried out by the flex task. */
@@ -368,7 +394,7 @@ static bool kv_mhz(const char *line, const char *key, int64_t *hz)
 
 static void mhz_text(int64_t hz, char *out, size_t cap)
 {
-    snprintf(out, cap, "%lld.%06lld", (long long)(hz / 1000000), (long long)(hz % 1000000));
+    flex_mhz_text(hz, out, cap);
 }
 
 /* ----------------------------------------------------------------- modes */
@@ -583,6 +609,19 @@ static void on_udp(const uint8_t *p, int n, uint32_t t)
 
 /* ------------------------------------------------------------ the slice */
 
+/* Whether the knob may key where the dial is, where it last sent the slice
+ * and where the radio last had it: on HF and 6 m alone, with no transverter
+ * in the way (GitHub #52). The radio's own transmit rules still stand. */
+static bool tx_here(void)
+{
+    taskENTER_CRITICAL(&S_LOCK);
+    const char *x = S.xvtr_now;
+    const bool ok = flex_tx_here(S.tune.f_display, x) && (!S.f_committed || flex_tx_here(S.f_committed, x)) &&
+                    (!S.f_radio || flex_tx_here(S.f_radio, x));
+    taskEXIT_CRITICAL(&S_LOCK);
+    return ok;
+}
+
 /* The radio does not echo our own tunes, so a frequency in a status is a
  * change made elsewhere -- another station on our slice, or the radio. It
  * is adopted once the knob is quiet, never mid-turn. */
@@ -590,6 +629,7 @@ static void on_freq(int64_t f)
 {
     taskENTER_CRITICAL(&S_LOCK);
     S.f_server = f;
+    S.f_radio = f;                                    /* the radio's word */
     if (!S.have_freq) {
         /* Authoritative on every (re)connect. */
         tune_assign(&S.tune, f);
@@ -602,6 +642,10 @@ static void on_freq(int64_t f)
     }
     taskEXIT_CRITICAL(&S_LOCK);
 }
+
+/* Which transverter a panadapter is on, and the dial's (GitHub #52). */
+static const char *pan_xvtr(uint32_t id);
+static void xvtr_now_set(const char *name);
 
 /* Every slice the dial may work -- our own station's, or the station's we
  * dial for -- as its statuses have left it. A status carries only what
@@ -661,6 +705,10 @@ static void follow_slice(int n)
     const slc_t *c = &s_slc[n];
     C.slice = n;
     if (c->pan) C.pan = c->pan;
+    xvtr_now_set(pan_xvtr(C.pan));
+    /* The last slice's tunes still on their way answer for it, not this one. */
+    memset(C.tunes, 0, sizeof C.tunes);
+    C.tune_last = 0;
     taskENTER_CRITICAL(&S_LOCK);
     S.have_freq = false;                              /* its frequency, as the radio has it */
     strlcpy(S.mode, c->mode, sizeof S.mode);
@@ -781,6 +829,176 @@ static void on_slice_status(int n, const char *line)
     taskEXIT_CRITICAL(&S_LOCK);
 }
 
+/* ------------------------------------- the radio's own bands (GitHub #52) */
+
+static void note(const char *text);
+
+/* The chooser's list afresh, from the model and the transverters: given to
+ * the face when it changed, and said in the log. */
+static void bands_rebuild(void)
+{
+    EXT_RAM_BSS_ATTR static flex_band_t b[FLEX_BANDS_MAX];
+    EXT_RAM_BSS_ATTR static char line[256];
+    char model[16];
+    taskENTER_CRITICAL(&S_LOCK);
+    strlcpy(model, S.model, sizeof model);
+    taskEXIT_CRITICAL(&S_LOCK);
+    memset(b, 0, sizeof b);
+    const int n = flex_bands_build(model, C.xv, C.n_xv, b, FLEX_BANDS_MAX);
+    taskENTER_CRITICAL(&S_LOCK);
+    bool same = n == S.n_bands;
+    for (int i = 0; same && i < n; i++)
+        same = !strcmp(b[i].name, S.bands[i].name) && b[i].hz == S.bands[i].hz && b[i].own == S.bands[i].own &&
+               b[i].shared == S.bands[i].shared;
+    if (!same) {
+        memcpy(S.bands, b, sizeof b[0] * (size_t)n);
+        S.n_bands = (uint8_t)n;
+        S.bands_seq++;
+    }
+    taskEXIT_CRITICAL(&S_LOCK);
+    if (same) return;
+    int o = 0;
+    line[0] = 0;
+    for (int i = 0; i < n && o < (int)sizeof line - 40; i++) {
+        char mhz[24];
+        mhz_text(b[i].hz, mhz, sizeof mhz);
+        o += snprintf(line + o, sizeof line - o, "%s%s %s%s%s", i ? ", " : "", b[i].name, mhz,
+                      b[i].own ? " (its own)" : "", b[i].shared ? " (shared)" : "");
+    }
+    ESP_LOGI(TAG, "bands beyond 6 m: %s", n ? line : "none");
+}
+
+/* A transverter's status: into the list, and the chooser's afresh. */
+static void on_xvtr_status(const char *body)
+{
+    const int r = flex_xvtr_status(C.xv, &C.n_xv, FLEX_XVTR_MAX, body);
+    if (r < 0 && flex_xvtr_index(body) >= 0 && !C.xv_full_said) {
+        C.xv_full_said = true;
+        ESP_LOGW(TAG, "more transverters than the knob keeps (%d): the rest left out", FLEX_XVTR_MAX);
+    }
+    if (r > 0) bands_rebuild();
+}
+
+/* Which transverter each panadapter says it is on: kept for all of the
+ * station's, so a slice the dial moves to has its own at once. */
+static void pan_xvtr_put(uint32_t id, const char *name)
+{
+    int at = -1;
+    for (int i = 0; i < C.n_pans && at < 0; i++)
+        if (C.pans[i].id == id) at = i;
+    if (at < 0) at = C.n_pans < N_SLC ? C.n_pans++ : (int)(id % N_SLC);
+    C.pans[at].id = id;
+    strlcpy(C.pans[at].xvtr, name, sizeof C.pans[at].xvtr);
+}
+
+static const char *pan_xvtr(uint32_t id)
+{
+    for (int i = 0; i < C.n_pans; i++)
+        if (C.pans[i].id == id) return C.pans[i].xvtr;
+    return "";
+}
+
+/* The transverter the dial's slice is on, as its panadapter says. */
+static void xvtr_now_set(const char *name)
+{
+    taskENTER_CRITICAL(&S_LOCK);
+    const bool changed = strcmp(S.xvtr_now, name) != 0;
+    if (changed) strlcpy(S.xvtr_now, name, sizeof S.xvtr_now);
+    taskEXIT_CRITICAL(&S_LOCK);
+    if (!changed) return;
+    if (name[0]) ESP_LOGI(TAG, "on the transverter %s: the knob listens only", name);
+    else         ESP_LOGI(TAG, "on no transverter");
+}
+
+/* The model the radio announces: on the LAN its broadcast (discovery.c),
+ * by SmartLink the account's list -- looked up now and then, as either may
+ * be heard late. Not said: what was known stands. */
+static void model_refresh(uint32_t t)
+{
+    if (C.fd < 0 || (C.t_model && t - C.t_model < MODEL_MS)) return;
+    C.t_model = t ? t : 1;
+    char m[16] = "";
+    const char *how = "its LAN broadcast";
+    if (C.wan) {
+        char serial[24];
+        sl_radio_t r;
+        how = "SmartLink";
+        sl_active(serial, sizeof serial);
+        for (int i = 0; i < sl_count() && !m[0]; i++)
+            if (sl_get(i, &r) && serial[0] && !strcmp(r.serial, serial)) strlcpy(m, r.model, sizeof m);
+    } else {
+        char ip[16];
+        inet_ntoa_r(C.radio.sin_addr, ip, sizeof ip);   /* as the broadcast writes it */
+        disc_start();
+        disc_model_at(ip, m, sizeof m);
+    }
+    if (!m[0]) return;
+    taskENTER_CRITICAL(&S_LOCK);
+    const bool changed = strcmp(m, S.model) != 0;
+    if (changed) strlcpy(S.model, m, sizeof S.model);
+    taskEXIT_CRITICAL(&S_LOCK);
+    if (!changed) return;
+    ESP_LOGI(TAG, "the radio is a %s (%s)", m, how);
+    bands_rebuild();
+}
+
+/* Our tunes, by command number, until the radio answers them. */
+static void tune_sent(uint32_t seq, int64_t hz)
+{
+    if (!seq) return;
+    C.tunes[C.tune_at].seq = seq;
+    C.tunes[C.tune_at].hz = hz;
+    C.tune_at = (uint8_t)((C.tune_at + 1) % N_TUNES);
+    C.tune_last = seq;
+}
+
+static bool tune_hz(uint32_t seq, int64_t *hz)
+{
+    for (int i = 0; seq && i < N_TUNES; i++)
+        if (C.tunes[i].seq == seq) {
+            *hz = C.tunes[i].hz;
+            return true;
+        }
+    return false;
+}
+
+/* A tune the radio took: the slice is there now. */
+static void tune_taken(uint32_t seq)
+{
+    int64_t hz;
+    if (!tune_hz(seq, &hz)) return;
+    taskENTER_CRITICAL(&S_LOCK);
+    S.f_radio = hz;
+    taskEXIT_CRITICAL(&S_LOCK);
+}
+
+/* One it refused -- out of range, a gap between bands, a band it does not
+ * have, a slice locked: the dial back where the radio has the slice, and
+ * said, unless a later tune is on its way, whose answer decides. */
+static void tune_refused(uint32_t seq, uint32_t code)
+{
+    int64_t hz = 0, f;
+    char asked[24], back[24];
+    tune_hz(seq, &hz);
+    mhz_text(hz, asked, sizeof asked);
+    if (seq != C.tune_last) {
+        ESP_LOGI(TAG, "slice tune %s MHz refused (%08lX), a later one on its way", asked, (unsigned long)code);
+        return;
+    }
+    taskENTER_CRITICAL(&S_LOCK);
+    f = S.f_radio;
+    if (f) {
+        tune_assign(&S.tune, f);
+        S.f_committed = f;
+    }
+    taskEXIT_CRITICAL(&S_LOCK);
+    mhz_text(f, back, sizeof back);
+    ESP_LOGW(TAG, "slice tune %s MHz refused (%08lX): the dial back on %s MHz, where the radio has the slice",
+             asked, (unsigned long)code, back);
+    /* SL_FREQUENCY_OUT_OF_RANGE, _TOO_HIGH, _TOO_LOW (Known API Responses). */
+    note(code == 0x5000000C || code == 0x50000011 || code == 0x50000069 ? "OUT OF RANGE" : "NOT TUNED");
+}
+
 static void on_pan_status(uint32_t id, const char *line)
 {
     uint32_t owner = 0;
@@ -788,6 +1006,12 @@ static void on_pan_status(uint32_t id, const char *line)
     if (has_owner && owner != owner_wanted()) return;
     /* The radio sends a new station's panadapter before any slice on it. */
     if (!C.pan && has_owner && C.own) C.pan = id;
+    /* Which transverter it is on (GitHub #52), whichever panadapter. */
+    char xv[FLEX_BAND_NAME];
+    if (flex_pan_xvtr(line, xv, sizeof xv)) {
+        pan_xvtr_put(id, xv);
+        if (id == C.pan) xvtr_now_set(xv);
+    }
     if (id != C.pan) return;
     uint32_t wf;
     if (kv_hex(line, "waterfall", &wf) && wf) C.waterfall = wf;
@@ -810,7 +1034,15 @@ static void log_refusal(uint32_t missing)
                  (unsigned long)C.tx_stream);
         return;
     }
-    if (missing & PERMIT_BAND) ESP_LOGW(TAG, "PTT REFUSED: %s", S.tx_reason);
+    if ((missing & PERMIT_BAND) && !tx_here()) {
+        char f[24], x[FLEX_BAND_NAME];
+        taskENTER_CRITICAL(&S_LOCK);
+        mhz_text(S.tune.f_display, f, sizeof f);
+        strlcpy(x, S.xvtr_now, sizeof x);
+        taskEXIT_CRITICAL(&S_LOCK);
+        ESP_LOGW(TAG, "PTT REFUSED: on %s MHz%s%s the knob listens only -- it keys HF and 6 m alone", f,
+                 x[0] ? ", transverter " : "", x);
+    } else if (missing & PERMIT_BAND) ESP_LOGW(TAG, "PTT REFUSED: %s", S.tx_reason);
     else if (missing & PERMIT_TRX)
         ESP_LOGW(TAG, "PTT REFUSED: %s", S.tx && !S.tx_ours ? "another station is transmitting"
                                          : !S.tx_slice ? "our slice is not our transmit slice"
@@ -1127,6 +1359,9 @@ static void subscribe(void)
     cmd(P_NONE, "sub meter all");
     cmd(P_NONE, "sub atu all");
     cmd(P_NONE, "sub memories all");
+    /* The transverters SmartSDR has, for the band chooser: read, never set
+     * (GitHub #52). */
+    cmd(P_NONE, "sub xvtr all");
     /* By SmartLink the radio learns our UDP address from the packets
      * themselves (wan_udp): `client udpport` is for the LAN. */
     if (C.wan) return;
@@ -1495,6 +1730,8 @@ static void on_status(char *body, uint32_t t)
         on_client_status(body);
     } else if (strncmp(body, "memory ", 7) == 0) {
         on_memory_status(body);
+    } else if (strncmp(body, "xvtr ", 5) == 0) {
+        on_xvtr_status(body);
     } else if (strncmp(body, "transmit ", 9) == 0 && strncmp(body + 9, "band ", 5) != 0) {
         on_transmit_status(body);
     }
@@ -1587,7 +1824,18 @@ static void session_end(const char *why, bool polite)
     S.n_mem = 0;
     S.rxant[0] = S.txant[0] = S.ants[0] = S.tx_ants[0] = 0;
     S.pending_rxant = S.pending_txant = -1;
+    /* The transverters, the panadapters' and the model too (GitHub #52):
+     * the radio at this address may be another one next time. */
+    S.model[0] = S.xvtr_now[0] = 0;
+    S.f_radio = 0;
     taskEXIT_CRITICAL(&S_LOCK);
+    C.n_xv = 0;
+    C.xv_full_said = false;
+    C.n_pans = 0;
+    memset(C.tunes, 0, sizeof C.tunes);
+    C.tune_last = 0;
+    C.t_model = 0;
+    bands_rebuild();
     C.slice = -1;
     C.pan = C.waterfall = C.rx_stream = 0;
     C.n_meters = 0;
@@ -1807,6 +2055,15 @@ static void on_reply(uint32_t seq, uint32_t code, const char *body, uint32_t t)
     }
     /* A 1xxxxxxx code is a warning (the radio does not know our program's
      * name), not a failure. */
+    if (what == P_TUNE) {
+        if (code && (code >> 28) != 1) {
+            S.rejects++;
+            tune_refused(seq, code);
+        } else {
+            tune_taken(seq);
+        }
+        return;
+    }
     if (code && (code >> 28) != 1) {
         ESP_LOGW(TAG, "command %lu refused: %08lX %s", (unsigned long)seq,
                  (unsigned long)code, body);
@@ -2116,6 +2373,7 @@ static void codec_task(void *arg)
 static const char *tx_why(void)
 {
     if (S.tx && !S.tx_ours) return "TX IN USE";
+    if (!tx_here()) return "LISTEN ONLY";
     if (!S.tx_allowed) {
         if (strstr(S.tx_reason, "BAND") || strstr(S.tx_reason, "PA_RANGE")) return "OUT OF BAND";
         if (strstr(S.tx_reason, "INHIBIT")) return "TX INHIBITED";
@@ -2135,7 +2393,8 @@ static uint32_t ptt_permit_now(uint32_t t)
     if (C.fd >= 0 && t - C.t_pong < PONG_FRESH_MS) p |= PERMIT_PONG_FRESH;
     if (t - S.t_last_input_ms >= QUIET_MS) p |= PERMIT_NO_RECONCILE;
     const bool band = strstr(S.tx_reason, "BAND") || strstr(S.tx_reason, "PA_RANGE");
-    if (S.tx_allowed || !band) p |= PERMIT_BAND;
+    /* Above 6 m and on a transverter the knob listens only (GitHub #52). */
+    if ((S.tx_allowed || !band) && tx_here()) p |= PERMIT_BAND;
     /* Our slice transmits, nobody else is on the air, the microphone has a
      * stream to go to, and the interlock has nothing else against it. */
     if (S.tx_slice && (C.tx_stream || C.bound) && !(S.tx && !S.tx_ours) && (S.tx_allowed || band))
@@ -2280,7 +2539,7 @@ static void tune_out(uint32_t t)
     if (fire) {
         char mhz[24];
         mhz_text(want, mhz, sizeof mhz);
-        cmd(P_NONE, "slice tune %d %s", C.slice, mhz);
+        tune_sent(cmd(P_TUNE, "slice tune %d %s", C.slice, mhz), want);
     }
 }
 
@@ -2473,6 +2732,7 @@ static void flex_task(void *arg)
         take_requests();
         if (C.fd >= 0) antennas_step();
         if (C.fd >= 0) mem_task(t);
+        model_refresh(t);
         tune_out(t);
     }
 }
@@ -2559,8 +2819,13 @@ int64_t radio_tune_by(int32_t detents, uint8_t accel_mult, int32_t step_hz)
         if (S.mem_state == RADIO_MEM_READY) S.mem_steps += detents;
         S.t_last_input_ms = t;
     } else if (detents) {
+        /* HF and 6 m as ever; above, the 6700's own 2 m to its receiver's
+         * edges, and a transverter's band up to the face's last digit --
+         * where the radio refuses, the dial comes back (tune_refused). */
+        int64_t lo = FLEX_NATIVE_LO, hi = FLEX_NATIVE_HI;    /* elsewhere: as ever */
         if (S.tune.step_hz != step_hz) tune_set_step(&S.tune, step_hz);
-        tune_apply(&S.tune, detents, accel_mult, LOOP_MS, F_MIN, F_MAX);
+        flex_dial_bounds(S.model, S.xvtr_now, S.tune.f_display, &lo, &hi);
+        tune_apply(&S.tune, detents, accel_mult, LOOP_MS, lo, hi);
         S.t_last_input_ms = t;
     }
     f = S.tune.f_display;
@@ -2622,6 +2887,12 @@ void radio_set_rit(int32_t hz)
 void radio_goto_freq(int64_t hz)
 {
     const uint32_t t = now_ms();
+    /* Past what the face shows (99999.999999 MHz), or none: not asked. The
+     * rest is the radio's to take or refuse (tune_refused). */
+    if (hz <= 0 || hz > FLEX_FACE_MAX) {
+        note("OUT OF RANGE");
+        return;
+    }
     taskENTER_CRITICAL(&S_LOCK);
     /* A frequency asked for -- the band editor, the page -- is the VFO's:
      * out of memory mode first, then there. */
@@ -2862,4 +3133,32 @@ size_t radio_web_endpoints(const httpd_uri_t **out)
     }
     *out = all;
     return n;
+}
+
+/* ------------------------------------------- for the face (GitHub #52) */
+
+uint32_t flex_bands_seq(void)
+{
+    taskENTER_CRITICAL(&S_LOCK);
+    const uint32_t q = S.bands_seq;
+    taskEXIT_CRITICAL(&S_LOCK);
+    return q;
+}
+
+int flex_bands(flex_band_t *out, int max)
+{
+    if (!out || max <= 0) return 0;
+    taskENTER_CRITICAL(&S_LOCK);
+    const int n = MIN((int)S.n_bands, max);
+    memcpy(out, S.bands, sizeof out[0] * (size_t)n);
+    taskEXIT_CRITICAL(&S_LOCK);
+    return n;
+}
+
+void flex_band_now(char *name, size_t cap)
+{
+    if (!cap) return;
+    taskENTER_CRITICAL(&S_LOCK);
+    strlcpy(name, S.xvtr_now, cap);
+    taskEXIT_CRITICAL(&S_LOCK);
 }

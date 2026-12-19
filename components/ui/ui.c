@@ -1504,6 +1504,27 @@ static const struct { const char *name; int64_t hz; } BANDS[] = {
 #endif
 #define NELEM(a) ((int)(sizeof (a) / sizeof (a)[0]))
 
+/* The multiflex firmware's: after its HF and 6 m, the radio's own bands
+ * beyond (ui_set_xbands) -- and the chooser's own copy of them, which holds
+ * still while it is open. On every other firmware the chooser is BANDS
+ * alone, as ever. */
+#if VFO_RADIO_MULTIFLEX
+#define XBANDS 1
+EXT_RAM_BSS_ATTR static ui_xband_t s_xbands[UI_XBANDS_MAX];
+EXT_RAM_BSS_ATTR static ui_xband_t s_xsnap[UI_XBANDS_MAX];
+static uint8_t s_n_xbands, s_n_xsnap;
+#define N_BANDS      (NELEM(BANDS) + s_n_xsnap)
+#define IS_XBAND(i)  ((i) >= NELEM(BANDS))
+#define XBAND(i)     (&s_xsnap[(i) - NELEM(BANDS)])
+#define BAND_HZ(i)   (IS_XBAND(i) ? XBAND(i)->hz : BANDS[i].hz)
+#define BAND_NAME(i) (IS_XBAND(i) ? XBAND(i)->name : BANDS[i].name)
+#else
+#define XBANDS 0
+#define N_BANDS      NELEM(BANDS)
+#define BAND_HZ(i)   (BANDS[i].hz)
+#define BAND_NAME(i) (BANDS[i].name)
+#endif
+
 /* The modes the radio in use has: a receiver's own, on the icom firmware. */
 static const char *const *modes(int *n)
 {
@@ -1908,7 +1929,7 @@ static void edit_render(void)
         snprintf(v, sizeof v, "%s", s_oband_snap[s_edit_idx].name);
         if (s_edit_idx != s_last.band_sel && (s_last.band_wait_s || !s_last.link_ok)) vcolor = C_DISABLED;
 #else
-        snprintf(v, sizeof v, "%s", BANDS[s_edit_idx].name);
+        snprintf(v, sizeof v, "%s", BAND_NAME(s_edit_idx));
 #endif
         break;
     case ED_MODE:
@@ -2134,6 +2155,26 @@ static void edit_render(void)
         }
         lv_label_set_text(s_edit_hint, h);
 #endif
+#if XBANDS
+    } else if (s_edit == ED_BAND && IS_XBAND(s_edit_idx)) {
+        /* Where it lands, and that the knob listens there only; one on the
+         * frequency of another, that the radio picks between them -- as
+         * long as the panel has room for. */
+        const ui_xband_t *b = XBAND(s_edit_idx);
+        char f[24], h[64];
+        snprintf(f, sizeof f, "%lld.%03lld", (long long)(b->hz / 1000000), (long long)(b->hz / 1000 % 1000));
+        for (int k = 0; k < 4; k++) {
+            if (!(b->flags & UI_XBAND_SHARED))
+                snprintf(h, sizeof h, k ? "%s  -  listen only" : "%s MHz  -  listen only", f);
+            else if (k == 0) snprintf(h, sizeof h, "%s MHz  -  the radio picks, listen only", f);
+            else if (k == 1) snprintf(h, sizeof h, "%s  -  the radio picks, listen only", f);
+            else             snprintf(h, sizeof h, "%s  -  radio picks, listen only", f);
+            lv_point_t sz;
+            lv_text_get_size(&sz, h, &lv_font_montserrat_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            if (sz.x <= EDIT_ROOM(EDIT_W) - 8) break;
+        }
+        lv_label_set_text(s_edit_hint, h);
+#endif
     } else if (s_edit == ED_SPOT) {
         /* Where, in what, and what it is: 14.205.0 USB  DX 4m */
         char l1[24], h[56];
@@ -2181,9 +2222,13 @@ static int nearest_filter(int32_t w)
 }
 
 #if !OWN_BANDS
-/* A band the radio tunes: all of them, until it has said where it tunes. */
+/* A band the radio tunes: all of them, until it has said where it tunes --
+ * and on the multiflex firmware each the radio said it has. */
 static bool band_ok(int i)
 {
+#if XBANDS
+    if (IS_XBAND(i)) return true;
+#endif
     const int64_t hz = BANDS[i].hz;
     /* 4 m for the IC-7300MK2, whose top is 74.8 MHz, and the bands from 2 GHz
      * for the IC-905, which reaches 10 GHz: the IC-705 and the IC-R8600 tune
@@ -2199,9 +2244,19 @@ static int nearest_band(int64_t hz)
 {
     int best = 0;
     int64_t bd = (int64_t)1 << 62;
-    for (int i = 0; i < NELEM(BANDS); i++) {
+#if XBANDS
+    /* On a transverter: its own entry, by name. On none: the nearest of
+     * the radio's own bands -- never a transverter's. */
+    const char *on = s_last.band_name;
+    for (int i = NELEM(BANDS); on[0] && i < N_BANDS; i++)
+        if (!strcmp(XBAND(i)->name, on)) return i;
+#endif
+    for (int i = 0; i < N_BANDS; i++) {
         if (!band_ok(i)) continue;
-        int64_t d = BANDS[i].hz - hz; if (d < 0) d = -d;
+#if XBANDS
+        if (IS_XBAND(i) && !s_last.band_name[0] && !(XBAND(i)->flags & UI_XBAND_OWN)) continue;
+#endif
+        int64_t d = BAND_HZ(i) - hz; if (d < 0) d = -d;
         if (d < bd) { bd = d; best = i; }
     }
     return best;
@@ -2232,7 +2287,13 @@ static void edit_open(edit_t what, const ui_state_t *st)
         s_edit_idx = st->band_sel >= 0 && st->band_sel < s_n_osnap ? st->band_sel : 0;
         break;
 #else
-    case ED_BAND:   s_edit_idx = nearest_band(st->freq_hz); break;
+    case ED_BAND:
+#if XBANDS
+        memcpy(s_xsnap, s_xbands, sizeof s_xbands[0] * s_n_xbands);
+        s_n_xsnap = s_n_xbands;
+#endif
+        s_edit_idx = nearest_band(st->freq_hz);
+        break;
 #endif
     case ED_MODE:   s_edit_idx = index_of_mode(st->mode);   break;
     case ED_FILTER:
@@ -2363,7 +2424,7 @@ static void edit_fill(void)
         s_commit.band      = (uint8_t)s_edit_idx;
 #else
         s_commit.have_freq = true;
-        s_commit.freq_hz   = BANDS[s_edit_idx].hz;
+        s_commit.freq_hz   = BAND_HZ(s_edit_idx);
 #endif
         break;
     case ED_MODE:
@@ -2613,8 +2674,8 @@ static void edit_rotate_now(int32_t detents)
         /* Over the bands the radio tunes, the others skipped. */
         for (int k = detents > 0 ? detents : -detents; k > 0; k--) {
             int j = s_edit_idx + (detents > 0 ? 1 : -1);
-            while (j >= 0 && j < NELEM(BANDS) && !band_ok(j)) j += detents > 0 ? 1 : -1;
-            if (j < 0 || j >= NELEM(BANDS)) break;
+            while (j >= 0 && j < N_BANDS && !band_ok(j)) j += detents > 0 ? 1 : -1;
+            if (j < 0 || j >= N_BANDS) break;
             s_edit_idx = j;
         }
         break;
@@ -3211,6 +3272,21 @@ bool ui_set_bands(const ui_band_t *bands, uint8_t n)
     if (n > UI_BANDS_MAX) n = UI_BANDS_MAX;
     if (n && bands) memcpy(s_obands, bands, sizeof s_obands[0] * n);
     s_n_obands = bands ? n : 0;
+    lvgl_port_unlock();
+#else
+    (void)bands;
+    (void)n;
+#endif
+    return true;
+}
+
+bool ui_set_xbands(const ui_xband_t *bands, uint8_t n)
+{
+#if XBANDS
+    if (!lvgl_port_lock(20)) return false;
+    if (n > UI_XBANDS_MAX) n = UI_XBANDS_MAX;
+    if (n && bands) memcpy(s_xbands, bands, sizeof s_xbands[0] * n);
+    s_n_xbands = bands ? n : 0;
     lvgl_port_unlock();
 #else
     (void)bands;
@@ -10202,8 +10278,9 @@ void ui_update(const ui_state_t *st)
 
     /* Across 1 GHz the digits move over, the step staying where it was --
      * 10 Hz, which has no digit up there, becoming 100 Hz -- and across 10 GHz
-     * (the icom firmware's IC-905) they close up round the "10". */
-#if VFO_RADIO_ICOM
+     * (the icom firmware's IC-905, a FlexRadio's transverter) they close up
+     * round the "10". */
+#if VFO_RADIO_ICOM || VFO_RADIO_MULTIFLEX
     const uint8_t lay = f >= 10000000000LL ? 2 : f >= 1000000000LL ? 1 : 0;
 #else
     const uint8_t lay = f >= 1000000000LL ? 1 : 0;
@@ -10345,6 +10422,9 @@ void ui_update(const ui_state_t *st)
             strlcpy(s_band_shown, bn, sizeof s_band_shown);
             fit_text(s_band, bn, &lv_font_montserrat_20, OWRX_BAND_ROOM);
         }
+#elif XBANDS
+        /* On a transverter, its name, as SmartSDR shows it; else the band. */
+        set_text(s_band, st->band_name[0] ? st->band_name : band_of(f));
 #else
         set_text(s_band, band_of(f));
 #endif

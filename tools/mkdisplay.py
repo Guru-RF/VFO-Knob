@@ -417,15 +417,18 @@ def cycling_digit(x, y, size, colour, digits, dur, weight=700, family=None, extr
 DIG_PITCH, DIG_SEPW = 28, 12
 
 
-def dig_places(ghz=False):
+def dig_places(ghz=False, ten=False):
     """ui.c dig_place(): the centres of the eight digits' places (s_dig_x)
-    and of the two separators', below 1 GHz or from it (ghz)."""
-    seps = (3, 6) if ghz else (2, 5)
-    x = CX - (8 * DIG_PITCH + 2 * DIG_SEPW) // 2
+    and of the two separators', below 1 GHz or from it (ghz) -- and from
+    10 GHz (ten), the first place two digits wide, for the "10"."""
+    seps = (3, 6) if ghz or ten else (2, 5)
+    first = 2 * DIG_PITCH if ten else DIG_PITCH
+    x = CX - (first + 7 * DIG_PITCH + 2 * DIG_SEPW) // 2
     digs, dots = [], []
     for i in range(8):
-        digs.append(x + DIG_PITCH // 2)
-        x += DIG_PITCH
+        w = first if i == 0 else DIG_PITCH
+        digs.append(x + w // 2)
+        x += w
         if i in seps:
             dots.append(x + DIG_SEPW // 2)
             x += DIG_SEPW
@@ -434,18 +437,20 @@ def dig_places(ghz=False):
 
 def readout(digits, cycle_idx=None, cycle_vals=None, dur="6s",
             colour=TEXT, sep_colour=LABEL, underline=None, after_colour=None,
-            active_colour=None, ghz=False):
+            active_colour=None, ghz=False, ten=False):
     """Eight digits: three MHz with leading blanks, three kHz, two Hz. From
     1 GHz (ghz) four MHz, three kHz and the 100 Hz digit, the separators one
-    along (ui.c dig_place). In Hack as the knob draws it (font_hack_46.c):
+    along (ui.c dig_place); from 10 GHz (ten) the same, nine characters, the
+    first place the "10". In Hack as the knob draws it (font_hack_46.c):
     each label centred on its place, its baseline where LVGL puts a label
     centred on y 170, and drawn as wide as Hack's advance whatever monospace
     face stands in for it. Digits after the active one "will roll" and are
     drawn in after_colour; the active one itself, when it is not animated, in
     active_colour."""
     f = hack()
-    digs, dots = dig_places(ghz)
-    seps = (3, 6) if ghz else (2, 5)
+    digs, dots = dig_places(ghz, ten)
+    seps = (3, 6) if ghz or ten else (2, 5)
+    digits = [digits[:2]] + list(digits[2:]) if ten else list(digits)
     base = 170 - f.line_height // 2 + f.line_height - f.base_line
 
     def glyph(x, ch, c):
@@ -459,7 +464,7 @@ def readout(digits, cycle_idx=None, cycle_vals=None, dur="6s",
             out.append(cycling_digit(cx, base, f.size, ACCENT_HI, cycle_vals, dur, 400,
                                      READOUT_FONT, f' textLength="{f.width("0")}" '
                                      f'lengthAdjust="spacingAndGlyphs"'))
-        elif ch != " ":
+        elif ch.strip():
             late = after_colour and underline is not None and i > underline
             c = (active_colour if active_colour and i == underline
                  else after_colour if late else colour)

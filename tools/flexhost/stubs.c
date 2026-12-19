@@ -1,9 +1,12 @@
 /* What the FlexRadio client takes from ESP-IDF, on the PC: the log (kept, for
  * fh_logged()), the clock, tasks as threads, queues and ring buffers under a
  * mutex, NVS in memory, the jack as a counter. No TLS -- esp_tls_init()
- * counts its calls and fails -- no SmartLink and no discovery: the radio is
- * the mock's, by its address. See stub/, and uberhost's for the rest. */
+ * counts its calls and fails -- no SmartLink: the radio is the mock's, by its
+ * address. Discovery only as the client asks the model (GitHub #52): the
+ * mock's broadcast, heard on a loopback port when FLEXHOST_DISC_PORT says
+ * one. See stub/, and uberhost's for the rest. */
 #include <errno.h>
+#include <stdint.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -318,8 +321,59 @@ size_t sl_web_endpoints(const httpd_uri_t **out)
     return sizeof U / sizeof U[0];
 }
 
-/* ---- discovery: tried separately */
-void disc_start(void) {}
+/* ---- discovery: tried separately -- but for the model the radio
+ * announces (GitHub #52), heard as the knob hears it: the mock's broadcast
+ * (--announce), here on 127.0.0.1:$FLEXHOST_DISC_PORT, read by the
+ * firmware's own flex_disc_parse(). */
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+static pthread_mutex_t s_disc = PTHREAD_MUTEX_INITIALIZER;
+static flex_disc_t s_heard;
+static bool s_heard_any, s_disc_on;
+
+static void *disc_listen(void *arg)
+{
+    const int fd = (int)(intptr_t)arg;
+    uint8_t b[1500];
+    for (;;) {
+        const ssize_t n = recv(fd, b, sizeof b, 0);
+        if (n <= 0) continue;
+        flex_disc_t r;
+        if (!flex_disc_parse(b, (size_t)n, &r)) continue;
+        pthread_mutex_lock(&s_disc);
+        s_heard = r;
+        s_heard_any = true;
+        pthread_mutex_unlock(&s_disc);
+    }
+    return NULL;
+}
+
+void disc_start(void)
+{
+    const char *p = getenv("FLEXHOST_DISC_PORT");
+    pthread_mutex_lock(&s_disc);
+    const bool go = p && *p && !s_disc_on;
+    s_disc_on = true;
+    pthread_mutex_unlock(&s_disc);
+    if (!go) return;
+    const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)atoi(p)) };
+    inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    if (fd < 0 || bind(fd, (struct sockaddr *)&a, sizeof a)) { perror("discovery"); return; }
+    pthread_t t;
+    pthread_create(&t, NULL, disc_listen, (void *)(intptr_t)fd);
+    pthread_detach(t);
+}
+
+bool disc_model_at(const char *ip, char *model, size_t cap)
+{
+    pthread_mutex_lock(&s_disc);
+    const bool ok = s_heard_any && ip && !strcmp(s_heard.ip, ip) && s_heard.model[0];
+    if (cap) snprintf(model, cap, "%s", ok ? s_heard.model : "");
+    pthread_mutex_unlock(&s_disc);
+    return ok;
+}
 int disc_lan_count(void) { return 0; }
 bool disc_lan_get(int i, flex_disc_t *out) { (void)i; (void)out; return false; }
 bool disc_lan_name(int i, char *name, size_t cap) { (void)i; if (cap) name[0] = 0; return false; }

@@ -1,6 +1,7 @@
 /* The FlexRadio API's text, parsed: see flex_parse.h. */
 #include "flex_parse.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -347,4 +348,234 @@ bool flex_form_only(const char *body, const char *key)
     if (!body || !key || !key[0]) return false;
     const size_t kl = strlen(key);
     return strncmp(body, key, kl) == 0 && body[kl] == '=' && !strchr(body + kl + 1, '&');
+}
+
+/* --- the radio's own bands beyond HF and 6 m (GitHub #52) ------------------- */
+
+bool flex_mhz(const char *v, int64_t *hz)
+{
+    if (!v) return false;
+    int64_t mhz = 0, frac = 0;
+    int ni = 0, nf = 0;
+    const char *p = v;
+    for (; *p >= '0' && *p <= '9'; p++) {
+        if (++ni > 6) return false;
+        mhz = mhz * 10 + (*p - '0');
+    }
+    if (!ni) return false;
+    if (*p == '.') {
+        for (p++; *p >= '0' && *p <= '9'; p++, nf++) {
+            if (nf < 6)         frac = frac * 10 + (*p - '0');
+            else if (*p != '0') return false;           /* finer than a Hz */
+        }
+        if (!nf) return false;
+    }
+    if (*p) return false;
+    for (int k = nf < 6 ? nf : 6; k < 6; k++) frac *= 10;
+    *hz = mhz * 1000000 + frac;
+    return true;
+}
+
+void flex_mhz_text(int64_t hz, char *out, size_t cap)
+{
+    snprintf(out, cap, "%lld.%06lld", (long long)(hz / 1000000), (long long)(hz % 1000000));
+}
+
+int flex_xvtr_index(const char *body)
+{
+    if (!body || strncmp(body, "xvtr ", 5) != 0) return -1;
+    const char *p = body + 5;
+    int v = 0, n = 0;
+    for (; *p >= '0' && *p <= '9'; p++) {
+        if (++n > 3) return -1;
+        v = v * 10 + (*p - '0');
+    }
+    if (!n || (*p && *p != ' ') || v > 255) return -1;
+    return v;
+}
+
+/* A value whole -- one that does not fit is unreadable, never cut short. */
+static bool kv_whole(const char *line, const char *key, char *out, size_t cap)
+{
+    return flex_kv(line, key, out, cap) && strlen(out) < cap - 1;
+}
+
+/* A boolean as the API writes one (its Boolean-State page): 1 or 0, and
+ * the other words it takes for them. */
+static bool api_bool(const char *v, bool *b)
+{
+    static const char *const ON[] = { "1", "+", "T", "on" }, *const OFF[] = { "0", "-", "F", "off" };
+    for (size_t i = 0; i < sizeof ON / sizeof ON[0]; i++) {
+        if (!strcmp(v, ON[i]))  { *b = true;  return true; }
+        if (!strcmp(v, OFF[i])) { *b = false; return true; }
+    }
+    return false;
+}
+
+void flex_xvtr_parse(const char *body, flex_xvtr_t *x, bool *removed)
+{
+    char v[40];
+    bool b;
+    int64_t hz;
+    *removed = false;
+    if (kv_whole(body, "in_use", v, sizeof v) && api_bool(v, &b) && !b) {
+        *removed = true;
+        return;
+    }
+    /* Its name: SmartSDR's four characters, room for a few more -- the
+     * band's on the chooser and the face -- cut to fit. */
+    if (flex_kv(body, "name", v, sizeof v)) unspace(v, strlen(v), x->name, sizeof x->name);
+    if (kv_whole(body, "rf_freq", v, sizeof v) && flex_mhz(v, &hz)) {
+        x->rf_hz = hz;
+        x->have_rf = true;
+    }
+    if (kv_whole(body, "if_freq", v, sizeof v) && flex_mhz(v, &hz)) x->if_hz = hz;
+    if (kv_whole(body, "is_valid", v, sizeof v) && api_bool(v, &b)) x->valid = b;
+    if (kv_whole(body, "rx_only", v, sizeof v) && api_bool(v, &b)) x->rx_only = b;
+    if (kv_whole(body, "order", v, sizeof v) && v[0] && strlen(v) <= 3 && strspn(v, "0123456789") == strlen(v) &&
+        atoi(v) <= 255)
+        x->order = (uint8_t)atoi(v);
+}
+
+/* Whether a status says anything of a transverter: one of FlexLib's keys,
+ * and the two it leaves aside. */
+static bool xvtr_said(const char *body)
+{
+    static const char *const K[] = {
+        "name", "rf_freq", "if_freq", "lo_error", "max_power", "rx_gain", "order", "rx_only",
+        "is_valid", "preferred", "two_meter_int", "in_use",
+    };
+    char v[2];
+    for (size_t i = 0; i < sizeof K / sizeof K[0]; i++)
+        if (flex_kv(body, K[i], v, sizeof v)) return true;
+    return false;
+}
+
+int flex_xvtr_status(flex_xvtr_t *list, int *n, int cap, const char *body)
+{
+    const int idx = flex_xvtr_index(body);
+    if (idx < 0) return -1;
+    int at = -1;
+    for (int i = 0; i < *n && at < 0; i++)
+        if (list[i].idx == idx) at = i;
+    flex_xvtr_t x;
+    if (at >= 0) {
+        x = list[at];
+    } else {
+        memset(&x, 0, sizeof x);
+        x.idx = (int16_t)idx;
+    }
+    bool removed;
+    flex_xvtr_parse(body, &x, &removed);
+    if (removed) {
+        if (at < 0) return 0;
+        memmove(&list[at], &list[at + 1], sizeof list[0] * (size_t)(*n - at - 1));
+        (*n)--;
+        return 1;
+    }
+    if (at < 0) {
+        if (!xvtr_said(body)) return 0;               /* nothing said of it yet */
+        if (*n >= cap) return -1;
+        list[(*n)++] = x;
+        return 1;
+    }
+    const flex_xvtr_t *o = &list[at];
+    const bool same = !strcmp(o->name, x.name) && o->have_rf == x.have_rf && o->rf_hz == x.rf_hz &&
+                      o->valid == x.valid && o->order == x.order;
+    list[at] = x;
+    return same ? 0 : 1;
+}
+
+static bool is_6700(const char *model) { return model && !strcmp(model, "FLEX-6700"); }
+
+/* The chooser's order: by frequency, then the radio's own band, then the
+ * transverters' own order and number. */
+typedef struct { flex_band_t b; int order, idx; } cand_t;
+static bool band_before(const cand_t *a, const cand_t *b)
+{
+    if (a->b.hz != b->b.hz) return a->b.hz < b->b.hz;
+    if (a->b.own != b->b.own) return a->b.own;
+    if (a->order != b->order) return a->order < b->order;
+    return a->idx < b->idx;
+}
+
+int flex_bands_build(const char *model, const flex_xvtr_t *x, int nx, flex_band_t *out, int cap)
+{
+    if (!out || cap <= 0) return 0;
+    cand_t c[FLEX_BANDS_MAX];
+    int n = 0;
+    const bool own2m = is_6700(model);
+    if (own2m) {
+        memset(&c[n], 0, sizeof c[n]);
+        snprintf(c[n].b.name, sizeof c[n].b.name, "2m");
+        c[n].b.hz = FLEX_6700_2M_AT;
+        c[n].b.own = true;
+        c[n].order = c[n].idx = -1;
+        n++;
+    }
+    for (int i = 0; x && i < nx && n < FLEX_BANDS_MAX; i++) {
+        const flex_xvtr_t *t = &x[i];
+        if (!t->valid || !t->have_rf || t->rf_hz <= FLEX_NATIVE_HI || t->rf_hz > FLEX_FACE_MAX) continue;
+        cand_t *k = &c[n++];
+        memset(k, 0, sizeof *k);
+        /* No name: its RF's whole MHz, at most "99999" on the face. */
+        char mhz[24];
+        snprintf(mhz, sizeof mhz, "%lld", (long long)(t->rf_hz / 1000000));
+        cpy(k->b.name, t->name[0] ? t->name : mhz, sizeof k->b.name);
+        k->b.hz = t->rf_hz;
+        k->order = t->order;
+        k->idx = t->idx;
+        /* A 6700's own 2 m and a transverter inside it: the radio picks. */
+        if (own2m && t->rf_hz >= FLEX_6700_2M_LO && t->rf_hz <= FLEX_6700_2M_HI) {
+            k->b.shared = true;
+            c[0].b.shared = true;
+        }
+    }
+    for (int i = 1; i < n; i++)                          /* insertion: a handful */
+        for (int j = i; j > 0 && band_before(&c[j], &c[j - 1]); j--) {
+            const cand_t t = c[j];
+            c[j] = c[j - 1];
+            c[j - 1] = t;
+        }
+    int m = 0;
+    for (int i = 0; i < n && m < cap; i++) {
+        /* Two on one frequency: once, the first; the radio picks (31.2). */
+        if (m && out[m - 1].hz == c[i].b.hz) {
+            out[m - 1].shared = true;
+            continue;
+        }
+        out[m++] = c[i].b;
+    }
+    return m;
+}
+
+bool flex_pan_xvtr(const char *line, char *name, size_t cap)
+{
+    char v[40];
+    if (!flex_kv(line, "xvtr", v, sizeof v)) return false;
+    unspace(v, strlen(v), name, cap);
+    return true;
+}
+
+bool flex_dial_bounds(const char *model, const char *xvtr, int64_t f, int64_t *lo, int64_t *hi)
+{
+    if (f >= FLEX_NATIVE_LO && f <= FLEX_NATIVE_HI) {
+        *lo = FLEX_NATIVE_LO;
+        *hi = FLEX_NATIVE_HI;
+        return true;
+    }
+    if (f <= FLEX_NATIVE_HI || f > FLEX_FACE_MAX) return false;
+    if (is_6700(model) && !(xvtr && xvtr[0]) && f >= FLEX_6700_2M_LO && f <= FLEX_6700_2M_HI) {
+        *lo = FLEX_6700_2M_LO;
+        *hi = FLEX_6700_2M_HI;
+        return true;
+    }
+    *lo = FLEX_NATIVE_HI + 1;
+    *hi = FLEX_FACE_MAX;
+    return true;
+}
+
+bool flex_tx_here(int64_t f, const char *xvtr)
+{
+    return f >= FLEX_NATIVE_LO && f <= FLEX_NATIVE_HI && !(xvtr && xvtr[0]);
 }
