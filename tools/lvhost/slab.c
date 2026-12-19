@@ -5528,6 +5528,15 @@ static uint8_t *table(const char *dir, const char *name, size_t *n)
 static net_ais_t cfg;
 static void set(void) { ui_ais_set(&cfg); run(120); }
 
+/* The foot as ui.c writes it: the source, how many and the filter -- or,
+ * too wide for the glass so low (AD_FOOT_TEXT_W), the count and the filter
+ * alone. */
+static void ais_foot(char *out, size_t n, const char *feed, int count, const char *filter)
+{
+    snprintf(out, n, "%s " LV_SYMBOL_BULLET " %d%s", feed, count, filter);
+    if (lv_text_get_width(out, strlen(out), &lv_font_montserrat_14, 0) > 160) snprintf(out, n, "%d%s", count, filter);
+}
+
 /* Where a ship of the sea is on the glass, at the range set now. */
 static void sea_xy(int i, int *x, int *y)
 {
@@ -5605,13 +5614,13 @@ static void runs(const char *dir)
     CHECK(moving());
     picture(dir, "ais-map");
 
-    where = "the ships: on the radar, the source's name and how many at the foot";
-    ui_ais_feed("AISStream", true);
+    where = "the ships: on the radar, the source's name and how many at the foot -- Open Waters credited";
+    ui_ais_feed("Open Waters", true);
     ui_ais_ships(sea, N_SEA);
     run(120);
     /* MADEIRA SUN past 12 NM: one fewer than the source's. */
     char foot[48];
-    snprintf(foot, sizeof foot, "AISStream " LV_SYMBOL_BULLET " %d", N_SEA - 1);
+    snprintf(foot, sizeof foot, "Open Waters " LV_SYMBOL_BULLET " %d", N_SEA - 1);
     CHECK(shown(foot));
     where = "...the AIS-SART called out at the top, buzzed once";
     CHECK(label_from(lv_screen_active(), "AIS-SART  970123456"));
@@ -5650,7 +5659,7 @@ static void runs(const char *dir)
     run(650);
     CHECK(ui_take_ais_range() == 6 && ui_take_ais_range() == -1);
     cfg.range = 6;
-    snprintf(foot, sizeof foot, "AISStream " LV_SYMBOL_BULLET " %d", N_SEA);
+    snprintf(foot, sizeof foot, "Open Waters " LV_SYMBOL_BULLET " %d", N_SEA);
     CHECK(shown(foot));
     picture(dir, "ais-20");
     where = "...turned on before it rests: taken once, where it stopped";
@@ -5674,7 +5683,7 @@ static void runs(const char *dir)
     CHECK(shown("12 NM") && ui_take_ais_range() == 5);
     cfg.range = 5;
     (void)ui_take_ais_steps();
-    snprintf(foot, sizeof foot, "AISStream " LV_SYMBOL_BULLET " %d", N_SEA - 1);
+    snprintf(foot, sizeof foot, "Open Waters " LV_SYMBOL_BULLET " %d", N_SEA - 1);
 
     where = "a tap on a ship: its card -- kind and size, bound for, speed and course; the sweep still";
     sea_tap(205123000);
@@ -5726,14 +5735,14 @@ static void runs(const char *dir)
     cfg.show = AIS_SHOW_SHIPS; set();
     ui_ais_ships(sea, N_SEA); run(120);
     CHECK(shown("12 NM"));
-    snprintf(foot, sizeof foot, "AISStream " LV_SYMBOL_BULLET " %d ships", N_SEA - 3);
+    ais_foot(foot, sizeof foot, "Open Waters", N_SEA - 3, " ships");
     CHECK(shown(foot));
     where = "...under way only: those making half a knot, the SART and the list's";
     cfg.show = AIS_SHOW_MOVING; set();
     ui_ais_ships(sea, N_SEA); run(120);
     CHECK(shown("12 NM"));
     /* At rest: LITTLE GULL, TUG ATLAS, ATLANTIC DAWN; aid and base out; the SART kept. */
-    snprintf(foot, sizeof foot, "AISStream " LV_SYMBOL_BULLET " %d moving", N_SEA - 1 - 2 - 3);
+    ais_foot(foot, sizeof foot, "Open Waters", N_SEA - 1 - 2 - 3, " moving");
     CHECK(shown(foot));
     where = "...the foot and the filter inside the glass, at their widest";
     ui_ais_feed("AIS-catcher", true);
@@ -5748,7 +5757,7 @@ static void runs(const char *dir)
         if (rl && ink_of(rl, &k, &room))
             printf("  %-62s ink %d-%d, %d-%d  %2d px clear\n", where, k.x1, k.x2, k.y1, k.y2, room);
     }
-    ui_ais_feed("AISStream", true);
+    ui_ais_feed("Open Waters", true);
     ui_ais_ships(sea, N_SEA); run(120);
     picture(dir, "ais-moving");
     cfg.show = AIS_SHOW_ALL;
@@ -5763,18 +5772,18 @@ static void runs(const char *dir)
     CHECK(shown("25 km"));
     cfg.units = ADSB_NM; set();
     where = "...the source failing: said so at the foot, in the warning's colour";
-    ui_ais_feed("key refused", false); run(60);
-    CHECK(shown("key refused"));
+    ui_ais_feed("token refused", false); run(60);
+    CHECK(shown("token refused"));
     picture(dir, "ais-down");
-    ui_ais_feed("AISStream", true);
+    ui_ais_feed("Open Waters", true);
     ui_ais_ships(sea, N_SEA); run(120);
     (void)ui_take_ais_alert();
-    snprintf(foot, sizeof foot, "AISStream " LV_SYMBOL_BULLET " %d", N_SEA - 1);
+    snprintf(foot, sizeof foot, "Open Waters " LV_SYMBOL_BULLET " %d", N_SEA - 1);
 
     where = "a new middle from the page: the ships round the old one gone, and their card";
     sea_tap(205123000);
     cfg.lat_e6 += 500000; set();
-    CHECK(shown("AISStream") && !label_from(lv_screen_active(), "AIS-SART"));
+    CHECK(shown("Open Waters") && !label_from(lv_screen_active(), "AIS-SART"));
     CHECK(!shown("MMSI 205123000  " LV_SYMBOL_BULLET "  ONAB"));
     where = "...the same middle again: the ships stay";
     cfg.lat_e6 -= 500000; set();

@@ -1,16 +1,18 @@
 /* The radar's settings on the configuration page, over HTTP. Registered by
  * webcfg, behind its login (radio_web_endpoints() in ais_client.c).
  *
- *   GET  /api/ais   the settings and the source's state, as JSON. The key
- *                   is never sent back: only whether one is set.
+ *   GET  /api/ais   the settings and the source's state, as JSON. The
+ *                   token is never sent back: only whether one is set.
  *   POST /api/ais   settings, form-encoded: port= a harbour's name, its
  *                   place the middle; else lat= and lon= in degrees, both
- *                   empty for Westende, and place= a name for it; src; key
- *                   (empty leaves it as it is; keyclear=1 forgets it); url
- *                   (an AIS-catcher of one's own); units, show, opts,
- *                   refresh, watch. The range is the dial's, and stays as
- *                   it is. The source asked anew at once; app_main hands
- *                   the face what was saved (ais_client_take_settings).
+ *                   empty for Westende, and place= a name for it; src; key,
+ *                   Open Waters' token (empty leaves it as it is; keyclear=1
+ *                   forgets it) -- up to 1023 characters, kept whole or
+ *                   refused, never cut, never logged; url (an AIS-catcher
+ *                   of one's own); units, show, opts, refresh, watch. The
+ *                   range is the dial's, and stays as it is. The source
+ *                   asked anew at once; app_main hands the face what was
+ *                   saved (ais_client_take_settings).
  */
 #include <ctype.h>
 #include <math.h>
@@ -19,6 +21,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 
@@ -30,6 +33,8 @@
 static const char *TAG = "ais_web";
 
 #define JSON_CAP 1024
+#define BODY_MAX 8192                    /* a token of 1023 characters, each %-escaped, and the rest */
+#define KEY_ROOM (AIS_KEY_MAX + 64)      /* ...and the blanks a paste brings round it */
 
 /* "key":"value", escaped, into j of cap. */
 static size_t json_str(char *j, size_t at, size_t cap, const char *key, const char *s)
@@ -69,7 +74,7 @@ static esp_err_t ais_get(httpd_req_t *r)
         n += (size_t)snprintf(j + n, JSON_CAP - n,
                               "\"ok\":%s,\"key\":%s,\"src\":%u,\"units\":%u,\"range\":%u,\"show\":%u,\"opts\":%u,"
                               "\"refresh\":%u,\"permin\":%u,\"known\":%d}",
-                              ok ? "true" : "false", a.key[0] ? "true" : "false", (unsigned)a.source,
+                              ok ? "true" : "false", a.key ? "true" : "false", (unsigned)a.source,
                               (unsigned)a.units, (unsigned)a.range, (unsigned)a.show, (unsigned)a.opts,
                               (unsigned)a.refresh_s, (unsigned)per_min, known);
     if (n >= JSON_CAP) {
@@ -83,29 +88,20 @@ static esp_err_t ais_get(httpd_req_t *r)
     return e;
 }
 
-/* One form field, URL-decoded: ESP_OK; ESP_ERR_NOT_FOUND when absent, and
- * ESP_ERR_INVALID_SIZE when too long for out. */
+/* One form field, URL-decoded (vfo_core ais_form_field): ESP_OK;
+ * ESP_ERR_NOT_FOUND when absent, and ESP_ERR_INVALID_SIZE when too long
+ * for out, or no text -- never cut to fit. */
 static esp_err_t field_e(const char *body, const char *key, char *out, size_t len)
 {
-    char raw[400];
-    const esp_err_t e = httpd_query_key_value(body, key, raw, sizeof raw);
-    if (e == ESP_ERR_NOT_FOUND) return e;
-    if (e != ESP_OK) return ESP_ERR_INVALID_SIZE;
-    size_t o = 0;
-    for (size_t i = 0; raw[i]; i++) {
-        if (o + 1 >= len) return ESP_ERR_INVALID_SIZE;
-        if (raw[i] == '+') {
-            out[o++] = ' ';
-        } else if (raw[i] == '%' && raw[i + 1] && raw[i + 2]) {
-            const char h[3] = { raw[i + 1], raw[i + 2], 0 };
-            out[o++] = (char)strtol(h, NULL, 16);
-            i += 2;
-        } else {
-            out[o++] = raw[i];
-        }
-    }
-    out[o] = 0;
-    return ESP_OK;
+    const int r = ais_form_field(body, key, out, len);
+    return r > 0 ? ESP_OK : r == 0 ? ESP_ERR_NOT_FOUND : ESP_ERR_INVALID_SIZE;
+}
+
+/* Gone for good before a free: a plain memset there may be left out. */
+static void wipe(void *p, size_t n)
+{
+    volatile char *v = p;
+    while (p && n--) *v++ = 0;
 }
 
 static bool field(const char *body, const char *key, char *out, size_t len)
@@ -172,14 +168,22 @@ static esp_err_t refuse(httpd_req_t *r, const char *why)
 static esp_err_t ais_post(httpd_req_t *r)
 {
     const int total = r->content_len;
-    if (total <= 0 || total >= 1536) return refuse(r, "body size");
-    char *body = malloc((size_t)total + 1);
-    if (!body) return httpd_resp_send_500(r);
+    if (total <= 0 || total >= BODY_MAX) return refuse(r, "body size");
+    /* The body and the token in PSRAM, both wiped before they are let go. */
+    char *body = heap_caps_malloc((size_t)total + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char *key = heap_caps_calloc(1, KEY_ROOM, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!body || !key) {
+        free(body);
+        free(key);
+        return httpd_resp_send_500(r);
+    }
     int got = 0;
     while (got < total) {
         const int k = httpd_req_recv(r, body + got, total - got);
         if (k <= 0) {
+            wipe(body, (size_t)got);
             free(body);
+            free(key);
             return ESP_FAIL;
         }
         got += k;
@@ -226,20 +230,19 @@ static esp_err_t ais_post(httpd_req_t *r)
         if (ais_src_ok(v)) a.source = (uint8_t)v;
         else why = "no such source";
     }
-    /* The key: kept as it is unless one is typed; forgotten when asked. */
-    char key[sizeof a.key];
-    if (!why && (e = field_e(body, "key", key, sizeof key)) != ESP_ERR_NOT_FOUND) {
-        if (e != ESP_OK) {
-            why = "the key is too long";
-        } else {
-            trim(key);
-            for (const char *p = key; *p && !why; p++)
-                if ((unsigned char)*p < 0x21 || *p == '"' || *p == '\\' || (unsigned char)*p > 0x7E)
-                    why = "the key has a character no AISStream key has";
-            if (!why && key[0]) strlcpy(a.key, key, sizeof a.key);
-        }
+    /* The token: kept as it is unless one is typed; forgotten when asked.
+     * Whole, or refused: never cut to fit. */
+    bool set_key = false, clear_key = false;
+    if (!why && (e = field_e(body, "key", key, KEY_ROOM)) != ESP_ERR_NOT_FOUND) {
+        if (e == ESP_OK) trim(key);
+        if (e != ESP_OK || strlen(key) > AIS_KEY_MAX)
+            why = "the token is too long: Open Waters' have 1023 characters at most";
+        else if (key[0] && !ais_key_ok(key))
+            why = "the token has a character no Open Waters token has";
+        else
+            set_key = key[0] != 0;
     }
-    if (!why && field_num(body, "keyclear", &v) && v == 1) a.key[0] = 0;
+    if (!why && field_num(body, "keyclear", &v) && v == 1) clear_key = true;
     if (!why && (e = field_e(body, "url", t, sizeof a.url)) != ESP_ERR_NOT_FOUND) {
         if (e == ESP_OK) {
             trim(t);
@@ -273,15 +276,25 @@ static esp_err_t ais_post(httpd_req_t *r)
             why = "the ships to call out are too many";
         }
     }
+    wipe(body, (size_t)got);
     free(body);
+    esp_err_t ke = ESP_OK;
+    if (!why && (clear_key || set_key)) ke = net_prov_save_ais_key(clear_key ? NULL : key);
+    wipe(key, KEY_ROOM);
+    free(key);
     if (why) return refuse(r, why);
+    if (ke != ESP_OK) {
+        httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "the token could not be kept: nothing was saved");
+        return ESP_FAIL;
+    }
 
     net_prov_save_ais(&a);
     ais_client_settings_saved();
-    /* Never the key: only that there is one. */
+    net_prov_ais(&a);
+    /* Never the token: only that there is one. */
     ESP_LOGI(TAG, "saved: middle %s %.4f %.4f, %s%s", a.place[0] ? a.place : "-",
              a.lat_e6 == NET_AIS_NO_POS ? 0.0 : a.lat_e6 / 1e6, a.lon_e6 == NET_AIS_NO_POS ? 0.0 : a.lon_e6 / 1e6,
-             ais_src_name(a.source), a.source == AIS_SRC_AISSTREAM ? (a.key[0] ? ", a key set" : ", no key") : "");
+             ais_src_name(a.source), a.source == AIS_SRC_OPENWATERS ? (a.key ? ", a token set" : ", no token") : "");
     return httpd_resp_sendstr(r, "ok");
 }
 

@@ -834,8 +834,9 @@ if(Python3_FOUND)
     endif()
 endif()
 
-# AIS Radar's arithmetic (components/vfo_core/src/ais.c): AISStream's
-# messages and an AIS-catcher's ship list, the kinds, the alerts, the ranges,
+# AIS Radar's arithmetic (components/vfo_core/src/ais.c): Open Waters'
+# stream in aisstream.io's format, the token, the waits and their rate, a
+# form field, an AIS-catcher's ship list, the kinds, the alerts, the ranges,
 # and the harbours' committed table (components/ais_client/tables).
 add_executable(test_ais src/test_ais.c)
 target_link_libraries(test_ais PRIVATE vfo_core)
@@ -844,11 +845,43 @@ target_compile_definitions(test_ais PRIVATE
     AIS_TABLES="${CMAKE_CURRENT_SOURCE_DIR}/../../components/ais_client/tables")
 add_test(NAME test_ais COMMAND test_ais)
 
+# AIS Radar's settings (components/net_prov/net_ais.c) on the shim's store:
+# the token kept whole, the AISStream key of v1.37.0 dropped at the first
+# start and never read, the rest kept. Its output must never hold either.
+set(NETP ${CMAKE_CURRENT_SOURCE_DIR}/../../components/net_prov)
+add_executable(test_net_ais src/test_net_ais.c shim/shim.c ${NETP}/net_ais.c)
+target_include_directories(test_net_ais PRIVATE shim ${NETP} ${NETP}/include)
+target_compile_definitions(test_net_ais PRIVATE _GNU_SOURCE VFO_RADIO_AIS=1)
+target_link_libraries(test_net_ais PRIVATE vfo_core Threads::Threads m)
+target_compile_options(test_net_ais PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME test_net_ais COMMAND test_net_ais ${CMAKE_CURRENT_BINARY_DIR}/test_net_ais.store)
+set_tests_properties(test_net_ais PROPERTIES FAIL_REGULAR_EXPRESSION "OLDKEY-c0ffee;TOKEN-SECRET")
+
+# AIS Radar's settings API, the firmware's own (components/ais_client/
+# ais_web.c over net_ais.c) on the shim's store and HTTP server, asked as the
+# page asks it (ais_web.py): Open Waters' token in -- whole, or refused and
+# nothing kept -- and never out, not in an answer, not in the log; the
+# AISStream key of v1.37.0 dropped at the first start.
+set(AISW ${CMAKE_CURRENT_SOURCE_DIR}/../../components/ais_client)
+add_executable(ais_web_host src/ais_web_host.c shim/shim.c shim/shim_httpd.c ${AISW}/ais_web.c ${NETP}/net_ais.c)
+target_include_directories(ais_web_host PRIVATE shim ${NETP} ${NETP}/include ${AISW}/include)
+target_compile_definitions(ais_web_host PRIVATE _GNU_SOURCE VFO_RADIO_AIS=1)
+target_link_libraries(ais_web_host PRIVATE vfo_core Threads::Threads m)
+target_compile_options(ais_web_host PRIVATE -Wall -Wextra -Wno-unused-parameter)
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME ais_web
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/ais_web.py
+                     --host $<TARGET_FILE:ais_web_host>)
+    set_tests_properties(ais_web PROPERTIES TIMEOUT 120
+                         FAIL_REGULAR_EXPRESSION "OLDKEY-c0ffee;TOKEN-SECRET")
+endif()
+
 # AIS Radar's stream on the PC: components/ais_client/ais_ws.c -- its TLS
 # kiwi_tls.c's, as above -- and vfo_core ais.c reading what comes, against
-# tools/mock_aisstream.py (ais_stream, below) or AISStream.io itself with a
-# key of one's own in $AIS_KEY (never in a file). zlib stands in for the
-# S3 ROM's tinfl.
+# tools/mock_aisstream.py (ais_stream, below), which answers as Open Waters'
+# /v0/stream does. Never a real token: the stream itself is not asked here.
+# zlib stands in for the S3 ROM's tinfl.
 find_package(ZLIB)
 if(ZLIB_FOUND)
     set(AISC ${CMAKE_CURRENT_SOURCE_DIR}/../../components/ais_client)

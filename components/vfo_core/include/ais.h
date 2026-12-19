@@ -1,8 +1,10 @@
 /* The AIS Radar firmware's arithmetic (VFO_RADIO=ais): the ships read from
- * AISStream.io's messages or an AIS-catcher's ship list, what kind each is
- * and its colour, what is an alert, the ranges on the dial, AISStream's
- * subscription, and the harbours on the map. Only arithmetic and parsing,
- * for the face, the client and the host tests (test/host test_ais).
+ * Open Waters' stream (aisstream.io's wire format) or an AIS-catcher's ship
+ * list, what kind each is and its colour, what is an alert, the ranges on
+ * the dial, the stream's subscription, its token, what its errors say and
+ * the waits after them, and the harbours on the map. Only arithmetic and
+ * parsing, for the face, the client and the host tests (test/host
+ * test_ais).
  *
  * Positions, distances, the view and the coasts are ADS-B Radar's (adsb.h):
  * the same radar, the same map. Read without a JSON tree, as adsb.c reads
@@ -56,7 +58,8 @@ enum {
 /* What `u` holds (`fields`) laid over `dst`, the same MMSI's. */
 void ais_merge(ais_ship_t *dst, const ais_ship_t *u, uint32_t fields);
 
-/* --- AISStream.io --------------------------------------------------------------
+/* --- Open Waters' stream ---------------------------------------------------------
+ * wss://ais.openwaters.io/v0/stream, frozen to aisstream.io's wire format.
  * One message of the stream: {"MessageType":..., "MetaData":{...},
  * "Message":{"<type>":{...}}}. AIS_MSG_SHIP and *u, *fields for a position
  * or a ship's static data; AIS_MSG_CONFIRM for the subscription's
@@ -67,10 +70,57 @@ enum { AIS_MSG_BAD = -1, AIS_MSG_OTHER, AIS_MSG_SHIP, AIS_MSG_CONFIRM, AIS_MSG_E
 int ais_stream_parse(const char *js, size_t len, ais_ship_t *u, uint32_t *fields, bool *compressed,
                      char *why, size_t wn);
 
+/* An Open Waters token: 1 to AIS_KEY_MAX characters, each printable ASCII
+ * but a space, '"' or '\\' -- it goes into the subscription's JSON as it
+ * is. Never cut to fit: a longer one is no token. */
+#define AIS_KEY_MAX 1023
+bool ais_key_ok(const char *key);
+
 /* The subscription for the ships within `nm` of (lat, lon): a box round
  * the radar's circle, a little wider, and the message types read here.
- * False when it does not fit. */
+ * False for no token (ais_key_ok), or when it does not fit -- AIS_SUB_MAX
+ * holds it with the longest token, anywhere. */
+#define AIS_SUB_MAX (AIS_KEY_MAX + 384)
 bool ais_stream_sub(const char *key, double lat, double lon, float nm, char *out, size_t n);
+
+/* What an error frame says ({"error": ...}, the stream's last): the token
+ * refused; its streams all open already ("concurrent connections per user
+ * exceeded"); held a while for asking past a limit ("held: ..."); else
+ * anything -- a box or a filter the token may not have, a subscription not
+ * understood -- which says nothing of the token. */
+enum { AIS_ERR_OTHER, AIS_ERR_KEY, AIS_ERR_BUSY, AIS_ERR_HELD };
+int ais_stream_err(const char *err);
+
+/* How a connection to the stream ended, for the wait before the next. */
+enum {
+    AIS_END_OPEN,           /* none made: no name, no answer, TLS, an HTTP answer but 101 or 429 */
+    AIS_END_LIMIT,          /* HTTP 429: too many connects from here, or the token's streams all open */
+    AIS_END_KEY,            /* AIS_ERR_KEY */
+    AIS_END_BUSY,           /* AIS_ERR_BUSY */
+    AIS_END_HELD,           /* AIS_ERR_HELD */
+    AIS_END_REFUSED,        /* AIS_ERR_OTHER */
+    AIS_END_EARLY,          /* closed before the confirmation, nothing said */
+    AIS_END_UNCONFIRMED,    /* no confirmation in time */
+    AIS_END_LOST,           /* closed, cut off or silent after the confirmation */
+    AIS_ENDS
+};
+/* Seconds to wait after an end of that kind: `fails` the ends before it in
+ * a row (0 the first), `retry_after` the answer's Retry-After in seconds (0
+ * none). Never sooner than Retry-After asks, at most a day, and never under
+ * AIS_RETRY_MIN_S: 12 connects a minute at most, where Open Waters counts
+ * 20 an address on /v0/stream, and its penalties start past them. */
+#define AIS_RETRY_MIN_S 5
+int ais_retry_s(int end, int fails, int retry_after);
+/* Whether new settings may cut that wait short (AIS_RETRY_MIN_S after the
+ * last connect still kept): never a wait the server set -- a limit, held --
+ * and a refused token's, or its streams', only for another token. */
+bool ais_retry_cut(int end, bool new_token);
+
+/* One field of a form-encoded body (name=value&...), by its whole name,
+ * %-escapes and '+' undone, into out of n: 1; 0 absent; -1 when it does
+ * not fit, or is no text (a broken escape, a NUL) -- never cut to fit. A
+ * name without '=' holds "". */
+int ais_form_field(const char *body, const char *name, char *out, size_t n);
 
 /* The box's corners: south-west and north-east, degrees. */
 void ais_box(double lat, double lon, float nm, double *lat1, double *lon1, double *lat2, double *lon2);
@@ -89,9 +139,11 @@ int ais_catcher_parse(const char *js, size_t len, double lat0, double lon0, floa
 bool ais_catcher_url(const char *addr, char *out, size_t n);
 
 /* --- the sources ---------------------------------------------------------------- */
-enum { AIS_SRC_AISSTREAM, AIS_SRC_CATCHER, AIS_SRCS };
+/* The number each is kept as: 0 was AISStream.io's, and is Open Waters'
+ * now, AISStream's key never taken for its token (net_prov). */
+enum { AIS_SRC_OPENWATERS, AIS_SRC_CATCHER, AIS_SRCS };
 bool        ais_src_ok(long s);
-const char *ais_src_name(uint8_t src);       /* "AISStream", "your AIS-catcher" */
+const char *ais_src_name(uint8_t src);       /* "Open Waters", "your AIS-catcher" */
 
 /* --- kinds and colours ------------------------------------------------------------
  * As the chart plotters and MarineTraffic colour them, by the AIS type; an

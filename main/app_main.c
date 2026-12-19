@@ -2962,7 +2962,7 @@ static const char *pick_transport(const vfo_cfg_t *cfg, char *ip, size_t iplen,
     ESP_LOGI(TAG, "--- transport: WiFi (ADS-B) ---");
 #elif VFO_RADIO_AIS
     /* The same: the stream or the AIS-catcher is the radar's own, and the
-     * client says NO API KEY until AISStream has one. */
+     * client says NO TOKEN until Open Waters has one. */
     strlcpy(ip, "AIS", iplen);
     ESP_LOGI(TAG, "--- transport: WiFi (AIS) ---");
 #elif VFO_RADIO_CLOCK

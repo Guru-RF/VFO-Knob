@@ -1,17 +1,22 @@
 /* AIS Radar's stream on the PC: components/ais_client/ais_ws.c -- the
  * connection, its TLS (kiwi_tls on ESP-IDF's mbedTLS), the upgrade with
- * permessage-deflate, the messages whole and inflated -- and vfo_core ais.c
- * reading them, against tools/mock_aisstream.py or AISStream.io itself.
+ * permessage-deflate and a refusal's Retry-After, the messages whole and
+ * inflated -- and vfo_core ais.c reading them, against
+ * tools/mock_aisstream.py, which answers as Open Waters' /v0/stream does.
  *
  *   ais_host URL SECONDS [--no-deflate] [--resub]
  *
- * The key from $AIS_KEY ("test-key", the mock's, without it), never printed;
- * the middle from $AIS_LAT and $AIS_LON (Westende without), the range
- * $AIS_NM (12). Says what came: the confirmation, the messages, the ships by
- * MMSI and kind, the bytes on the wire and inflated, the nearest few. Exit
- * 0 when the subscription was confirmed and a ship with a position came, 2
- * for an error from the stream, 1 for anything else. --resub subscribes
- * again halfway with half the range, as the dial does. */
+ * The token from $AIS_KEY ("test-key", the mock's, without it), never
+ * printed; the middle from $AIS_LAT and $AIS_LON (Westende without), the
+ * range $AIS_NM (12); a ping after $AIS_PING_S quiet (10), the connection
+ * given up after $AIS_DEAD_S (90), as the knob's client does with its own.
+ * Says what came: the confirmations, the messages, the ships by MMSI and
+ * kind, the bytes on the wire and inflated, the nearest few; and how it
+ * ended, as the client sorts the ends, with the wait it would keep before
+ * the next connect (vfo_core ais_retry_s, the first end in a row). Exit 0
+ * when the subscription was confirmed and a ship with a position came, 2
+ * for an error from the stream, 3 for HTTP 429, 1 for anything else.
+ * --resub subscribes again halfway with half the range, as the dial does. */
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -35,6 +40,20 @@ static ais_ship_t *find(uint32_t mmsi)
     if (s_n == KEEP) return NULL;
     ais_ship_init(&s_ships[s_n], mmsi);
     return &s_ships[s_n++];
+}
+
+static const char *end_name(int end)
+{
+    static const char *const N[AIS_ENDS] = { "no connection", "over the limit", "token refused", "token in use",
+                                             "held a while", "refused", "closed early", "not confirmed", "lost" };
+    return end >= 0 && end < AIS_ENDS ? N[end] : "none";
+}
+
+static int ended(int end, int ra)
+{
+    if (end < 0) printf("end: none\n");
+    else         printf("end: %s, again in %d s\n", end_name(end), ais_retry_s(end, 0, ra));
+    return end;
 }
 
 static int by_dist(const void *a, const void *b)
@@ -61,26 +80,29 @@ int main(int argc, char **argv)
     const double lat = getenv("AIS_LAT") ? atof(getenv("AIS_LAT")) : 51.160;
     const double lon = getenv("AIS_LON") ? atof(getenv("AIS_LON")) : 2.760;
     const float nm = getenv("AIS_NM") ? (float)atof(getenv("AIS_NM")) : 12.0f;
+    const int64_t ping_us = (getenv("AIS_PING_S") ? atoi(getenv("AIS_PING_S")) : 10) * 1000000LL;
+    const int64_t dead_us = (getenv("AIS_DEAD_S") ? atoi(getenv("AIS_DEAD_S")) : 90) * 1000000LL;
     const int secs = atoi(argv[2]);
 
     char why[96];
+    int ra = 0;
     const int64_t t0 = esp_timer_get_time();
-    ais_ws_t *w = ais_ws_open(argv[1], deflate, "VFO-Knob-AIS/test (+github.com/Guru-RF/VFO-Knob)", NULL, NULL,
-                              why, sizeof why);
+    ais_ws_t *w = ais_ws_open(argv[1], deflate, "VFO-Knob-AIS/test (https://github.com/Guru-RF/VFO-Knob)", NULL,
+                              NULL, why, sizeof why, &ra);
     if (!w) {
-        printf("open: %s\n", why);
-        return 1;
+        printf("open: %s, Retry-After %d\n", why, ra);
+        return ended(strcmp(why, "HTTP 429") ? AIS_END_OPEN : AIS_END_LIMIT, ra) == AIS_END_LIMIT ? 3 : 1;
     }
     printf("open in %d ms: %s\n", (int)((esp_timer_get_time() - t0) / 1000),
            ais_ws_deflated(w) ? "deflate" : "uncompressed");
-    char sub[1024];
+    static char sub[AIS_SUB_MAX];
     if (!ais_stream_sub(key, lat, lon, nm * 1.2f, sub, sizeof sub) || !ais_ws_send_text(w, sub, strlen(sub))) {
         printf("subscription not sent\n");
         ais_ws_close(w);
         return 1;
     }
     bool confirmed = false, resubbed = false;
-    int msgs = 0, ships = 0, other = 0, bad = 0, err = 0;
+    int msgs = 0, ships = 0, other = 0, bad = 0, err = 0, confirms = 0, how = -1;
     int64_t last_say = esp_timer_get_time(), last_ping = last_say;
     const int64_t end = esp_timer_get_time() + (int64_t)secs * 1000000;
     while (esp_timer_get_time() < end) {
@@ -89,10 +111,16 @@ int main(int argc, char **argv)
         const int r = ais_ws_recv(w, 200, &m, &n, why, sizeof why);
         if (r == AIS_WS_CLOSED || r == AIS_WS_FAILED) {
             printf("%s: %s\n", r == AIS_WS_CLOSED ? "closed" : "failed", why);
+            if (how < 0) how = confirmed ? AIS_END_LOST : AIS_END_EARLY;
             break;
         }
-        const int64_t now = esp_timer_get_time();
-        if (now - last_ping > 10000000) {
+        const int64_t now = esp_timer_get_time(), quiet = now - ais_ws_heard_us(w);
+        if (quiet > dead_us) {
+            printf("no data for %d s\n", (int)(quiet / 1000000));
+            how = AIS_END_LOST;
+            break;
+        }
+        if (quiet > ping_us && now - last_ping > ping_us) {
             ais_ws_ping(w);
             last_ping = now;
         }
@@ -119,10 +147,16 @@ int main(int argc, char **argv)
         const int k = ais_stream_parse(m, n, &u, &f, &comp, why, sizeof why);
         if (k == AIS_MSG_CONFIRM) {
             confirmed = true;
-            printf("confirmed: compression %s\n", comp ? "on" : "off");
+            printf("confirmed%s: compression %s\n", confirms++ ? " again" : "", comp ? "on" : "off");
         } else if (k == AIS_MSG_ERROR) {
             printf("error: %s\n", why);
+            static const int END[] = { [AIS_ERR_OTHER] = AIS_END_REFUSED, [AIS_ERR_KEY] = AIS_END_KEY,
+                                       [AIS_ERR_BUSY] = AIS_END_BUSY, [AIS_ERR_HELD] = AIS_END_HELD };
+            how = END[ais_stream_err(why)];
             err = 1;
+            /* the close after it, as the server sends it */
+            for (int i = 0; i < 10 && ais_ws_recv(w, 200, &m, &n, why, sizeof why) >= 0; i++) {}
+            printf("then: %s\n", why);
             break;
         } else if (k == AIS_MSG_SHIP) {
             ships++;
@@ -138,6 +172,7 @@ int main(int argc, char **argv)
     uint32_t dropped;
     ais_ws_counts(w, &wire, &plain, &dropped);
     ais_ws_close(w);
+    ended(how, 0);
 
     int with_pos = 0, kinds[AIS_KINDS] = { 0 };
     for (int i = 0; i < s_n; i++) {

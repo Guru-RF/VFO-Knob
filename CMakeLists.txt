@@ -65,7 +65,7 @@ endif()
 # its client the link to it. adsb is no radio either: a radar of the aircraft
 # round the knob, from an ADS-B feed on the internet or a receiver of one's
 # own, after Alex-developer's ADSB-Radar. ais is the same radar for ships:
-# their AIS positions from AISStream.io or an AIS-catcher of one's own. clock
+# their AIS positions from Open Waters or an AIS-catcher of one's own. clock
 # is a clock: its faces, the
 # time from SNTP. weather is the weather: Open-Meteo's forecast for a place.
 # wifitest is no radio either: it measures the WiFi network the knob is on --

@@ -2170,7 +2170,7 @@ AI_SART = ("SART 970000001", "emergency", 4.0, 325, None, 0, "")
 AI_PORTS = (("NIEUWPOORT", 51.150, 2.722), ("OOSTENDE", 51.233, 2.918), ("DUNKERQUE", 51.050, 2.367))
 
 
-def ais_face(range_i=5, sea=AI_SEA, show="", sel=None, sweep=40, feed="AISStream", ok=True,
+def ais_face(range_i=5, sea=AI_SEA, show="", sel=None, sweep=40, feed="Open Waters", ok=True,
              watch=None, sart=False, nopos=False):
     """AIS Radar's face (ui.c AIS_FACE, the radar shared with ADS-B Radar's):
     the coasts and the harbours, the rings and the compass; the ships over
@@ -2306,6 +2306,8 @@ def ais_face(range_i=5, sea=AI_SEA, show="", sel=None, sweep=40, feed="AISStream
     s.append(md.text(180, 12 + 17, esc(rng), 20, AD_TEXT))
     word = {"ships": " ships", "moving": " moving"}.get(show, "")
     foot = feed if (nopos or not ok) else f"{feed} • {len(ships)}{word}"
+    if ok and not nopos and montserrat(14).width(foot) > 160:      # ui.c's AD_FOOT_TEXT_W: the count alone
+        foot = f"{len(ships)}{word}"
     fw = montserrat(14).width(foot) + 12
     s.append(f'<rect x="{180 - fw / 2:.1f}" y="{AD_FOOT_Y - 8}" width="{fw}" height="16" rx="6" fill="{AD_BG}"/>'
              + centred(180, AD_FOOT_Y, foot, 14, md.LABEL if ok and not nopos else md.WARN))
@@ -2345,9 +2347,10 @@ def ais_pictures():
     hx, hy = at("BLUE HERON")
     lx, ly = at("SEA LANTERN")
     bx, by = at("WEST BANK BUOY")
+    fx = 180 - (montserrat(14).width("Open Waters \u2022 9") + 12) / 2    # the face's foot: its pill's left end
     left = [(144, 22, "the range  \u00b7  turn the dial"), (hx, hy, "a ship under way: name, speed"),
             (bx, by, "an aid to navigation: a diamond"), (160, AD_GEAR_Y, "the gear"),
-            (130, AD_FOOT_Y, "the source  \u00b7  ships shown")]
+            (fx, AD_FOOT_Y, "the source  \u00b7  ships shown")]
     right = [(257, 88, "the sweep"), (lx, ly, "at rest: a dot"), (240, 114, "half the range, on its ring"),
              (333, 176, "the compass"), (200, AD_GEAR_Y, "tap: card \u00b7 hold 3 s: picker")]
     left.sort(key=lambda c: c[1])
@@ -2371,8 +2374,8 @@ def ais_pictures():
                            "Call out these ships: by MMSI or name  ·  the knob clicks")
     out["06-moving"] = knob("ais-06", "Ships under way only", ais_face(show="moving"), "",
                             "Show: ships under way  ·  an emergency always shows")
-    out["07-nokey"] = knob("ais-07", "No AISStream key yet", ais_face(sea=(), feed="no key", ok=False), "",
-                           "set your AISStream key on the configuration page")
+    out["07-nokey"] = knob("ais-07", "No Open Waters token yet", ais_face(sea=(), feed="no token", ok=False), "",
+                           "set your Open Waters token on the configuration page")
     acard = address_card(f"AIS Radar {VERSION}\n{POWER}\n{ADDRESSES}")
     out["08-card"] = knob("ais-08", "The gear: the address card, for the configuration page",
                           f + acard + lock_pill(False), tap(180, AD_GEAR_Y),

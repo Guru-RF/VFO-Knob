@@ -1,11 +1,11 @@
 # The AIS Radar firmware
 
-`vfo-knob-ais` turns the knob into a radar of the ships round you, as
-[ADS-B Radar](adsb.md) is of the aircraft. North is up, the middle is a
-harbour or a place you choose, and the dial sets the range. The ships come
-from [AISStream.io](https://aisstream.io), with a free key of your own, or
-from an [AIS-catcher](https://github.com/jvde-github/AIS-catcher) receiver
-of yours. Each is an arrow along its course, coloured by its kind as the chart
+`vfo-knob-ais` turns the knob into a radar of the ships round you, as [ADS-B
+Radar](adsb.md) is of the aircraft. North is up, the middle is a harbour or
+a place you choose, and the dial sets the range. The ships come from [Open
+Waters](https://openwaters.io/ais/), with a free token of your own, or from
+an [AIS-catcher](https://github.com/jvde-github/AIS-catcher) receiver of
+yours. Each is an arrow along its course, coloured by its kind as the chart
 plotters have them, and labelled with its name and speed. An AIS-SART, a
 man-overboard device or an EPIRB is called out in red, and a ship you watch
 for in gold. Tap a ship for its card: what it is, where it is bound, when.
@@ -22,33 +22,45 @@ under **Firmware** on any firmware's configuration page — see
 or to your own AIS-catcher.
 
 Out of the box the middle is Westende, on the Belgian coast, and the ships
-come from AISStream.io — which needs a key. Until it has one the foot says
-**no key**, in amber.
+come from Open Waters — which needs a token. Until it has one the foot says
+**no token**, in amber.
 
-![No AISStream key yet](ais/07-nokey.svg)
+![No Open Waters token yet](ais/07-nokey.svg)
 
-AISStream's keys are free: sign in at [aisstream.io](https://aisstream.io)
-with a GitHub account and make one under **API Keys**. Then open the knob's
-configuration page: tap the gear for the address card (or hold a finger
-anywhere on the radar until the knob clicks), and browse to the address on
-it. The user is `admin` and the password `admin`. The page first asks for a
-password of the knob's own, 8 to 32 characters, and shows nothing else until
-it has one. Under **Radar**:
+Open Waters' personal tokens are free: make an account at
+[openwaters.io](https://openwaters.io/account/ais/tokens) and get one there.
+Then open the knob's configuration page: tap the gear for the address card
+(or hold a finger anywhere on the radar until the knob clicks), and browse
+to the address on it. The user is `admin` and the password `admin`. The page
+first asks for a password of the knob's own, 8 to 32 characters, and shows
+nothing else until it has one. Under **Radar**:
 
 | Setting | |
 |---|---|
 | **Middle** | a harbour by its name, from the knob's own list of Natural Earth's ports; or a place, its latitude and longitude in degrees, north and east positive — your station's, say, or a stretch of coast. Left empty: **Westende** |
-| **Ships from** | **AISStream.io** (a free key of your own) until set, or **your own AIS-catcher** |
-| **Your AISStream API key** | pasted from aisstream.io. The knob keeps it on its SD card and never shows it again: the page says only that one is set. **Forget the key** removes it |
+| **Ships from** | **Open Waters** (a free token of your own) until set, or **your own AIS-catcher** |
+| **Your Open Waters token** | pasted whole from openwaters.io, up to 1023 characters. The knob keeps it on its SD card, never logs it and never shows it again: the page says only that one is set. **Forget the token** removes it, from every copy |
 | **Your AIS-catcher's address** | its web server's, started with `-N 8100`: `http://192.168.1.20:8100` |
 | **Distances in** | nautical miles, kilometres or miles |
 | **Show** | every ship and aid to navigation; ships only; or ships under way |
-| **Asked every** | how often your AIS-catcher is asked, 2 to 60 seconds; 5 until set. AISStream sends each ship as it is heard |
+| **Asked every** | how often your AIS-catcher is asked, 2 to 60 seconds; 5 until set. Open Waters sends each ship as it is heard |
 | **Harbours**, **Coasts and borders**, **The sweep** | on until turned off |
 | **Call out these ships** | MMSIs or names, by comma: `205123000, PRINS FILIP, MSC*` — a `*` at the end for every name starting so |
 
 **Save**, and the radar shows it at once. The page has no audio and no
-Bluetooth for this firmware: the knob has no sound to give here.
+Bluetooth for this firmware: the knob has no sound to give here. Under the
+settings, **Data sources** names where the ships come from, with each
+source's credit — see [Where the ships come from](#where-the-ships-come-from).
+
+### From AISStream.io
+
+The firmware before this one took its ships from AISStream.io, which has
+announced that it shuts down on 31 December 2026; its keys do not work with
+Open Waters. A knob that kept one drops it at its first start on this
+firmware — off the card and every copy, never sent anywhere — and asks for
+an Open Waters token instead: the foot says **no token** until it has one.
+Everything else under **Radar** stays as it was, your own AIS-catcher above
+all.
 
 ## The face
 
@@ -64,7 +76,7 @@ Bluetooth for this firmware: the knob has no sound to give here.
 | **The banner** | — | an emergency, or a ship on your list: what, and which; **+2** for more |
 | **The sweep** | — | goes round every 3.6 s, as on a radar's screen |
 | **The gear** | tap: the address card · hold 3 s: the firmware picker | see [The gear](#the-gear) |
-| **The foot** | — | under the gear: where the ships come from and how many are on the radar, with the filter — **AISStream • 9**, **your AIS-catcher • 4 moving**; what went wrong, in amber |
+| **The foot** | — | under the gear: where the ships come from and how many are on the radar, with the filter — **Open Waters • 9**, **AIS-catcher • 4**; the count alone where the line is too long for the glass — **4 moving**; what went wrong, in amber — **no token**, **token refused**, **over the limit** |
 | **Battery** | — | the knob's own, under the range, while it runs on it |
 
 The colours, by kind: cargo green, tanker red, passenger blue, high-speed
@@ -141,12 +153,50 @@ green bolt on USB, under the range; **LOCK** on the address card, the
 padlock under the range while locked, the dial and the taps on the ships
 refused, and the gear still bringing the card with **UNLOCK**.
 
-## Where it comes from
+## Where the ships come from
 
-- The ships: [AISStream.io](https://aisstream.io), from receivers all over
-  the world, with a key of your own; or
-  [AIS-catcher](https://github.com/jvde-github/AIS-catcher) on a receiver of
-  yours, its `/api/ships.json`.
+From [Open Waters AIS](https://openwaters.io/ais/), with a token of your own,
+or from [AIS-catcher](https://github.com/jvde-github/AIS-catcher) on a
+receiver of yours, its `/api/ships.json`. The radar is for what is round
+you: **not for navigation**, as Open Waters says of its own.
+
+Open Waters gathers the ships from government feeds, volunteers' receivers
+and other networks, and its stream does not say which each ship came from:
+the page's **Data sources** names them all, in the words
+[Open Waters gives](https://openwaters.io/ais/faq/license/). Each source's
+own terms apply.
+
+- Contains data under the [Norwegian Licence for Open Government Data (NLOD)
+  2.0](https://data.norge.no/nlod/en/2.0) distributed by the
+  [Norwegian Coastal Administration](https://www.kystverket.no/sjotransport-og-havn/ais/tilgang-pa-ais-data/).
+- [Data delivered by BarentsWatch](https://www.barentswatch.no/en/articles/api-terms-and-conditions/).
+  AIS data from the Norwegian Coastal Administration under NLOD 2.0.
+- Source: [Fintraffic / digitraffic.fi](https://www.digitraffic.fi/en/terms-of-service/),
+  license [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Contains information from the Open Waters AIS volunteer database,
+  available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+- Data: [AISHub contributors](https://www.aishub.net).
+- [aisstream.io](https://aisstream.io), until it closes at the end of 2026:
+  it has published no terms for reuse.
+
+Open Waters says it cannot promise that every ship or every stretch of sea
+is covered, and that from 1 January 2027 it loses AISHub and aisstream.io:
+how many ships the radar shows depends on the receivers near your middle.
+It is free for non-commercial use within its limits; commercial use needs
+one of its plans, contributor access or its permission — see
+[its terms](https://openwaters.io/terms/).
+
+The knob keeps one connection open, its box a little wider than the radar's
+range, and names itself to Open Waters as `VFO-Knob-AIS/<version>
+(https://github.com/Guru-RF/VFO-Knob)`. After a connection ends it waits
+before the next: seconds when it was lost, minutes when the token or the
+subscription was refused, never less than Open Waters asks — at most twelve
+tries a minute, under the twenty Open Waters allows an address. The radar
+fills as ships report: the last positions Open Waters keeps are not asked
+for, so a quiet sea may take a few minutes to fill.
+
+Also:
+
 - The radar: ADS-B Radar's, after Alex-developer's
   [ADSB-Radar](https://github.com/Alex-developer/ADSB-Radar).
 - The map: [Natural Earth](https://www.naturalearthdata.com)'s coastlines,

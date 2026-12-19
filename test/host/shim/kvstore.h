@@ -37,6 +37,15 @@ static inline void kv_edit_end(kv_handle_t h) { (void)h; }
 static inline esp_err_t kv_commit(kv_handle_t h) { return nvs_commit(h); }
 static inline esp_err_t kv_commit_now(kv_handle_t h) { return nvs_commit(h); }
 static inline esp_err_t kv_commit_wait(kv_handle_t h, unsigned ms) { (void)ms; return nvs_commit(h); }
+/* An erased secret off every copy: here there is one, the file, already
+ * without it -- only counted, for the tests that want one asked. */
+extern uint32_t shim_kv_scrubs;
+static inline esp_err_t kv_scrub_wait(kv_handle_t h, unsigned ms)
+{
+    (void)ms;
+    shim_kv_scrubs++;
+    return nvs_commit(h);
+}
 static inline bool kv_saved(kv_handle_t h) { (void)h; return true; }
 static inline bool kv_on_card(kv_handle_t h) { (void)h; return false; }
 /* Where the settings are: on the PC, the shim's NVS file -- "memory". */

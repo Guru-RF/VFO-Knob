@@ -306,6 +306,7 @@ static bool            s_nv_loaded;
 static char            s_ns[8][16];       /* a handle is an index into this */
 static int             s_nns;
 uint32_t               shim_nvs_writes;
+uint32_t               shim_kv_scrubs;     /* kvstore.h's kv_scrub_wait() */
 
 static const char *nvs_path(void) { const char *p = getenv("SHIM_NVS"); return p ? p : "nvs.txt"; }
 

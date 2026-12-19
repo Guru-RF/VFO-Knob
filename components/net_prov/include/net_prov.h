@@ -214,11 +214,15 @@ void     net_prov_save_adsb(const net_adsb_t *a);
 #endif
 
 /* The AIS Radar firmware's radar (components/ais_client): its middle, the
- * source -- AISStream.io with the owner's own key, or an AIS-catcher of
+ * source -- Open Waters with the owner's own token, or an AIS-catcher of
  * their own -- the units, the range on the dial, what it shows, and the
- * ships it calls out. The key is kept with the rest on the card and never
- * shown back on the page. Copied out and in whole, under a lock, as ADS-B
- * Radar's is. Only that firmware has it. */
+ * ships it calls out. Copied out and in whole, under a lock, as ADS-B
+ * Radar's is. The token is not in it: up to 1023 characters, kept with the
+ * rest on the card under a key of its own, never logged, never shown back
+ * on the page, and handed only to the client's task (net_prov_ais_key).
+ * The AISStream.io key the firmware before kept is dropped at the first
+ * start, off every copy, and never read (components/net_prov/net_ais.c).
+ * Only that firmware has it. */
 #if VFO_RADIO_AIS
 #define NET_AIS_NO_POS INT32_MIN
 /* The middle until one is set, and when the page empties it: the coast at
@@ -234,7 +238,8 @@ typedef struct {
     int32_t lat_e6, lon_e6;     /* the middle; NET_AIS_HOME's until set */
     char    place[24];          /* what the page called it, "" for a bare position */
     uint8_t source;             /* AIS_SRC_* (components/vfo_core ais.h) */
-    char    key[72];            /* AISStream's API key: "" none */
+    bool    key;                /* an Open Waters token is kept: read only, the token's own calls set it */
+    uint32_t key_gen;           /* ...counted up at each new or forgotten one, in RAM: a new connection */
     char    url[128];           /* an AIS-catcher of one's own */
     uint8_t units;              /* ADSB_NM, ADSB_KM, ADSB_MI */
     uint8_t range;              /* the dial's, 0 to AIS_RANGES - 1 */
@@ -244,8 +249,18 @@ typedef struct {
     char    watch[96];          /* the ships called out: MMSIs and names, by comma */
 } net_ais_t;
 void     net_prov_ais(net_ais_t *out);
-/* What differs from what is kept is written; anything out of bounds is not. */
+/* What differs from what is kept is written; anything out of bounds is not.
+ * The token stays as it is, whatever a->key and a->key_gen say. */
 void     net_prov_save_ais(const net_ais_t *a);
+/* Open Waters' token: at most NET_AIS_KEY_MAX characters (vfo_core ais.h's
+ * AIS_KEY_MAX). Into out of n (NET_AIS_KEY_MAX + 1 holds any): its length,
+ * 0 for none -- or for too small an out, never a token cut short. */
+#define NET_AIS_KEY_MAX 1023
+size_t    net_prov_ais_key(char *out, size_t n);
+/* A new token, whole (ais_key_ok), kept: ESP_OK; ESP_ERR_INVALID_ARG for
+ * one no token can be, nothing changed; another error when the store did
+ * not take it, nothing changed. NULL or "" forgets it, off every copy. */
+esp_err_t net_prov_save_ais_key(const char *key);
 #endif
 
 /* The Weather firmware's place and units (components/weather_client):
