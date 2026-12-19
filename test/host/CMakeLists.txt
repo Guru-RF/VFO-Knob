@@ -91,7 +91,7 @@ enable_testing()
 # serial port (components/vfo_core/src/civ_link.c). test_icom_power: the icom
 # firmware waking a radio in standby, and putting it back (icom_power.c).
 foreach(t test_tci_parse test_echo_ring test_tune test_ptt_fsm fuzz_tci test_civ_link
-          test_icom_power)
+          test_icom_power test_icom_pcm)
     add_executable(${t} src/${t}.c)
     target_link_libraries(${t} PRIVATE vfo_core)
     target_compile_options(${t} PRIVATE -Wall -Wextra)

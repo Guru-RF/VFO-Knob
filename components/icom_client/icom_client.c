@@ -39,6 +39,7 @@
 
 #include "audio_in.h"
 #include "icom_power.h"
+#include "icom_pcm.h"
 #include "audio_out.h"
 #include "esp_attr.h"
 #include "esp_check.h"
@@ -220,6 +221,7 @@ static struct {
     uint8_t    slow_i;             /* the slow poll's next question */
     uint8_t    tx_meter_i;
     uint32_t   t_tx_frame;
+    int16_t    tx_previous;
     /* The radio's modulation inputs as the operator left them: 1A 05 01 18
      * (voice modes) and 19 (data modes). 0xFF until the radio has said. */
     uint8_t    modin_off, modin_d1;
@@ -295,8 +297,8 @@ typedef struct {
 RTC_NOINIT_ATTR static modin_saved_t s_modin_saved;
 static modin_saved_t s_modin_left;    /* the record a new session found */
 
-static uint8_t  s_rx[1500];
-static uint8_t *s_txa;              /* one outbound audio packet, PSRAM */
+static _Alignas(int16_t) uint8_t s_rx[1500];
+static uint8_t *s_txa;              /* one outbound 20 ms frame, PSRAM */
 
 #if VFO_BT_RADIO
 /* ---- the icombt firmware: CI-V over the IC-705's Bluetooth serial port ----
@@ -805,6 +807,7 @@ typedef struct model {
     /* ...from 400 MHz and from 1 GHz, where it differs: the IC-9700's 75 W
      * on 70 cm and 10 W on 23 cm. 0 = max_w there too. */
     uint16_t       max_w_uhf, max_w_shf;
+    bool           lan_48k;         /* 48 kHz on wire, 24 kHz on the knob */
     bool           tuner;           /* an antenna tuner in the line, 1C 01 */
     /* A receiver: nothing to key, so no PTT, and none of the reads that go
      * with a transmitter -- 1C 00, RF power, RIT -- which it refuses. */
@@ -900,16 +903,16 @@ static const model_t MODELS[] = {
     /* The IC-7300MK2: 30 kHz-74.8 MHz -- HF, 6 m and 4 m -- 100 W, one
      * receiver, P.AMP1 and P.AMP2. Its S-meter is the IC-705's and its Po the
      * IC-705's ten times over (wfview's rig file; 4 m may be 50 W on some
-     * versions, unconfirmed). Not yet tried on one, so nothing past the
+     * versions, unconfirmed). LAN tested at 48 kHz only. Nothing past the
      * dial's own is switched: not its modulation inputs (wfview's 1A 05 00 84
      * and 85, only read: overs go out on whatever input it is set to), nor
-     * its tuner, squelch or RX ANT. Its memories, channels 1-99 with no
-     * group, are a layout on_memory() does not read. Named in full, its
+     * its tuner or RX ANT. Squelch read back with 14 03. Memories 1-99
+     * have no group, a layout on_memory() does not read. Named in full, its
      * modulation-input numbers are read (wfview's, logged against the radio's
      * menu); matched only as "IC-7300" -- an IC-7300 behind wfview's server,
      * where those numbers are other settings -- they are not. */
     { .name = "IC-7300MK2", .f_min = 30000, .f_max = 74800000,
-      .preamps = 2,
+      .preamps = 2, .lan_48k = true, .squelch = true,
       .cal_s = CAL_S, .n_cal_s = NCAL(CAL_S), .po_scale = 10,
       .probe_voice = 0x0084, .probe_data = 0x0085,
       .modin_names = MODIN_7300MK2, .n_modin_names = 6,
@@ -1813,8 +1816,10 @@ static void send_stream_request(void)
     b[0x71] = 1;                            /* transmit audio */
     b[0x72] = AUDIO_CODEC;
     b[0x73] = AUDIO_CODEC;
-    put32be(b + 0x74, AUDIO_RATE_HZ);
-    put32be(b + 0x78, TX_AUDIO_RATE_HZ);
+    /* The MK2 returns FFFFFFFF to a 24 kHz request for both streams. */
+    const bool wide = model_now()->lan_48k;
+    put32be(b + 0x74, wide ? 48000 : AUDIO_RATE_HZ);
+    put32be(b + 0x78, wide ? 48000 : TX_AUDIO_RATE_HZ);
     put32be(b + 0x7c, s_civ.lport);
     put32be(b + 0x80, s_aud.lport);
     put32be(b + 0x84, TX_LATENCY_MS);
@@ -2164,17 +2169,19 @@ static void on_civ(const uint8_t *d, int n, uint32_t t)
     }
 }
 
-static void on_audio(const uint8_t *d, int n)
+static void on_audio(uint8_t *d, int n)
 {
     const uint16_t type = get16le(d + 4);
     if (n < 0x20 || type == 0x01) return;
     C.t_aud_rx = now_ms();
     if (S.audio_suspend) return;
-    size_t bytes = (size_t)n - PKT_AUDIO_HDR;
-    audio_out_feed_pcm16((const int16_t *)(d + PKT_AUDIO_HDR), bytes / 2, 1);
+    int16_t *pcm = (int16_t *)(d + PKT_AUDIO_HDR);
+    size_t frames = ((size_t)n - PKT_AUDIO_HDR) / sizeof(*pcm);
+    if (model_now()->lan_48k) frames = icom_pcm_half(pcm, frames);
+    audio_out_feed_pcm16(pcm, frames, 1);
 }
 
-/* 20 ms of the microphone, as one audio packet. Silence when the mic has
+/* 20 ms of the microphone, in one or two packets. Silence when the mic has
  * nothing yet: the radio times its playback on the stream, and a gap is a
  * click in the transmitted audio. */
 static void send_tx_audio(void)
@@ -2196,18 +2203,33 @@ static void send_tx_audio(void)
         /* The same scale AetherSDR's mic meter uses: dB below full scale. */
         S.tx_mic_dbm = peak ? 20.0f * log10f((float)peak / 32767.0f) : -60.0f;
     }
-    const size_t len = PKT_AUDIO_HDR + AUDIO_FRAME * 2;
-    hdr(&s_aud, s_txa, len, 0x00, 0);
-    put16le(s_txa + 0x10, 0x0080);
-    put16be(s_txa + 0x12, C.aud_seqb++);
-    put16le(s_txa + 0x14, 0);
-    put16be(s_txa + 0x16, AUDIO_FRAME * 2);
-    int64_t t0 = esp_timer_get_time();
-    const bool ok = tracked(&s_aud, s_txa, len);
-    uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
-    if (us > S.txa_max_us) S.txa_max_us = us;
-    if (ok) S.txa_sent++;
-    else    S.txa_failed++;
+    size_t remaining = AUDIO_FRAME;
+    if (model_now()->lan_48k) {
+        int16_t last = pcm[AUDIO_FRAME - 1];
+        icom_pcm_double(pcm, remaining, C.tx_previous);
+        C.tx_previous = last;
+        remaining *= 2;
+    }
+    uint8_t *packet = s_txa;
+    while (remaining) {
+        size_t samples = MIN(remaining, ICOM_PCM_MAX);
+        size_t bytes = samples * sizeof(*pcm);
+        size_t len = PKT_AUDIO_HDR + bytes;
+        hdr(&s_aud, packet, len, 0x00, 0);
+        put16le(packet + 0x10, 0x0080);
+        put16be(packet + 0x12, C.aud_seqb++);
+        put16le(packet + 0x14, 0);
+        put16be(packet + 0x16, bytes);
+        int64_t t0 = esp_timer_get_time();
+        const bool ok = tracked(&s_aud, packet, len);
+        uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
+        if (us > S.txa_max_us) S.txa_max_us = us;
+        if (ok) S.txa_sent++;
+        else    S.txa_failed++;
+        /* send() copied the packet. Reuse its tail for the next header. */
+        packet += bytes;
+        remaining -= samples;
+    }
 }
 
 /* -------------------------------------------------------------- memories */
@@ -2947,6 +2969,7 @@ static void icom_task(void *arg)
                 send_tx_audio();
             }
         } else {
+            C.tx_previous = 0;
             C.t_tx_frame = t;
         }
     }
@@ -3224,7 +3247,7 @@ esp_err_t radio_start(const char *host, uint16_t port, const char *user, const c
 #endif
     s_ctl.keep = heap_caps_calloc(KEEP_N, KEEP_LEN, MALLOC_CAP_SPIRAM);
     s_civ.keep = heap_caps_calloc(KEEP_N, KEEP_LEN, MALLOC_CAP_SPIRAM);
-    if (!s_txa) s_txa = heap_caps_malloc(PKT_AUDIO_HDR + AUDIO_FRAME * 2, MALLOC_CAP_SPIRAM);
+    if (!s_txa) s_txa = heap_caps_malloc(PKT_AUDIO_HDR + 2 * AUDIO_FRAME * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!s_txa) ESP_LOGW(TAG, "no PSRAM for TX audio; transmitting silence");
 
     /* ESP-IDF has five of these, and the knob uses them all on some

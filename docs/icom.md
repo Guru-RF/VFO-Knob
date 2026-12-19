@@ -10,11 +10,11 @@ each band's power in its own watts) and the **IC-R8600** receiver (10 kHz to
 colours. An IC-705 can also be reached over Bluetooth:
 [Over Bluetooth](#over-bluetooth-ic-705).
 
-It also knows three radios it has not yet been tried on, built from wfview's
-descriptions of them: the **IC-7300MK2** (HF, 6 m and 4 m), the **IC-7760**
+Three further models have partial support based on wfview's descriptions:
+the **IC-7300MK2** (HF, 6 m and 4 m), the **IC-7760**
 (MAIN and SUB, 200 W) and the **IC-905** (2 m to 6 cm, and
-3 cm with its CX-10G, each band's power in its own watts). Until someone has
-used one with the knob, the knob does not switch their modulation input and
+3 cm with its CX-10G, each band's power in its own watts). The knob
+does not switch their modulation input and
 does not read their memories; see [Not yet tried](#not-yet-tried).
 
 The pictures are the knob's own screens, drawn from the firmware's texts and
@@ -510,16 +510,21 @@ network, use `vfo-knob-icom`.
 
 ## Not yet tried
 
-The IC-7300MK2, the IC-7760 and the IC-905 come from wfview's descriptions of
-them, checked against its source, not from the radios themselves. Tuning,
-modes, filters, AGC, preamps, the meters and PTT should work as on the radios
-above. Until someone has used one with the knob:
+A bench client verified login and CI-V on an **IC-7300MK2**. The radio
+refused a 24 kHz stream request but accepted 48 kHz. It sent 20 ms of mono
+PCM in two packets (682 and 278 samples). The knob converts between that
+rate and its own 24 kHz. Frequency, mode, filter, S-meter, preamp, AGC,
+power, squelch, tuner and modulation input reads answered. The radio
+accepted a squelch write at its existing value and returned the same value.
+Playback on the knob, TX audio and PTT still need an end-to-end test.
+
+The IC-7760 and IC-905 still await hardware tests. For all three models:
 
 - the knob does **not switch the modulation input**: set it to LAN on the radio
   (see [Transmitting](#transmitting)). It does read it, and its log says what
   the radio's DATA OFF MOD and DATA MOD are set to;
 - the knob does **not read the memories**, so there is no memory mode;
-- on the IC-7300MK2 the tuner, squelch and RX ANT input are not offered, and
+- on the IC-7300MK2 the tuner and RX ANT input are not offered, and
   on the IC-7760 the antennas and the tuner: they switch relays;
 - the IC-905 has no RIT, so its face has no RIT either; its 0.5 W on 3 cm
   shows as % rather than watts, and its SWR reads only from 1 W forward: on

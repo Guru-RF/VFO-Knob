@@ -32,9 +32,10 @@ so knob and radio are a complete station with no computer in between. Its face
 wears Icom's colours, so which radio a knob is for shows at a glance. The same
 firmware runs the IC-7610, with MAIN or SUB and its antennas on a swipe, the
 IC-9700 on 2 m, 70 cm and 23 cm, and the IC-R8600 receiver, 10 kHz to 3 GHz,
-which it never keys. It also knows the IC-7300MK2, the IC-7760 and the IC-905
-(up to 10 GHz), from wfview's descriptions, not yet tried on the radios
-themselves. A radio on a network cable left in **Standby (for Remote
+which it never keys. The IC-7300MK2 uses 48 kHz LAN audio. Its login,
+CI-V reads and receive audio packets have been checked on a radio. The
+IC-7760 and IC-905 (up to 10 GHz) are based on wfview's descriptions and
+still await tests on the radios. A radio on a network cable left in **Standby (for Remote
 Control)** — the IC-7610, IC-9700 or IC-R8600 — is switched on when the knob
 starts, as RS-BA1 does, and the address card can put it back
 there: see [Standby](docs/icom.md#standby-switching-the-radio-on-and-off). The guide says
