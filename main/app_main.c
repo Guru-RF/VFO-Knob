@@ -113,6 +113,10 @@
 #if VFO_RADIO_WEBSDR
 #include "wsdr.h"
 #endif
+/* The multiflex firmware's: the radio's own bands beyond HF and 6 m. */
+#if VFO_RADIO_MULTIFLEX
+#include "flex_bands.h"
+#endif
 /* The Bluetooth firmwares': the radio's service over Bluetooth -- OpenX6X00's
  * TCI (openx6bt), or an IC-705's serial port (icombt). */
 #if VFO_BT_RADIO && VFO_RADIO_ICOM
@@ -2556,6 +2560,29 @@ static void ui_task(void *arg)
                     strlcpy(ub[i].range, r, sizeof ub[i].range);
                 }
                 if (ui_set_bands(ub, (uint8_t)n)) bands_seq = wn.bands_seq;
+            }
+        }
+#endif
+#if VFO_RADIO_MULTIFLEX
+        /* The radio's own bands beyond HF and 6 m -- a FLEX-6700's 2 m, the
+         * transverters SmartSDR has -- given again whenever they change, and
+         * the transverter the slice is on (GitHub #52). The number first, so
+         * a change while the list is read is given next time. */
+        {
+            flex_band_now(u.band_name, sizeof u.band_name);
+            static uint32_t xbands_seq = 0xFFFFFFFF;
+            const uint32_t q = flex_bands_seq();
+            if (q != xbands_seq) {
+                EXT_RAM_BSS_ATTR static flex_band_t fb[FLEX_BANDS_MAX];
+                EXT_RAM_BSS_ATTR static ui_xband_t xb[UI_XBANDS_MAX];
+                _Static_assert(UI_XBANDS_MAX >= FLEX_BANDS_MAX, "the face keeps every band the client lists");
+                const int n = flex_bands(fb, FLEX_BANDS_MAX);
+                for (int i = 0; i < n; i++) {
+                    strlcpy(xb[i].name, fb[i].name, sizeof xb[i].name);
+                    xb[i].hz    = fb[i].hz;
+                    xb[i].flags = (fb[i].shared ? UI_XBAND_SHARED : 0) | (fb[i].own ? UI_XBAND_OWN : 0);
+                }
+                if (ui_set_xbands(xb, (uint8_t)n)) xbands_seq = q;
             }
         }
 #endif

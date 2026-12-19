@@ -71,10 +71,10 @@ always its own station.
 | **Battery** | — | the knob's own, over the reading, while it runs on it: full to empty by the quarter, green from half its charge up, yellow under that, red at a fifth and below. None on USB power, nor on the air |
 | **AGC** | the AGC editor | FAST, MED, SLOW, OFF |
 | **RF.G** | the RF gain editor | the panadapter's RF gain, −8 to +32 dB |
-| **Band** | the band editor | the band's own frequency, on a tap on the panel |
+| **Band** | the band editor | the band's own frequency, on a tap on the panel; after 6m, the radio's own bands above it — see [Above 6 m](#above-6-m-2-m-and-transverters). On a transverter its name |
 | **Mode** | the mode editor | USB, LSB, CW, AM, SAM, FM, NFM, DIGU, DIGL, RTTY |
 | **Filter** | the filter editor | its width, on the side of the carrier the mode uses |
-| **Frequency** | a digit: the tuning step | the underlined digit is the step; from 1 MHz up the digits under it stay as they are |
+| **Frequency** | a digit: the tuning step | the underlined digit is the step; from 1 MHz up the digits under it stay as they are. From 1 GHz four MHz digits and 100 Hz the last, from 10 GHz the "10" ahead of them |
 | **Step, RIT** | RIT: its editor, 10 Hz a detent, the first onto the 10 Hz grid | RIT in amber when set |
 | **Volume, mic gain** | their editors | the knob's own levels |
 | **PTT** | key, and key off; hold: the antennas | see [Transmitting](#transmitting) and [The antennas](#the-antennas) |
@@ -92,6 +92,79 @@ there instead, as the cable charges it, and one that never has shows
 nothing. The address card says which: **battery 85 %**, or **on USB power**.
 
 ![On its own battery: the knob's charge at the top of the arc](multiflex/17-battery.svg)
+
+## Above 6 m: 2 m and transverters
+
+After 6m the band editor goes on to the radio's own bands above it, in order
+of frequency ([#52](https://github.com/Guru-RF/VFO-Knob/issues/52)):
+
+- **2m** on a **FLEX-6700**: its own 2 m. The knob lands on 144.200 MHz, and
+  the dial goes from 135 to 165 MHz, the 6700's receive range.
+- **Each transverter set up in SmartSDR** and shown **Valid** there
+  (**Settings → Radio Setup → XVTR**), by its name, landing on its **RF Freq**:
+  70 cm, 23 cm, 13 cm, 3 cm, whatever the radio has, up to 99999.999 MHz, the
+  face's last digit.
+
+![Past 6 m: the radio's own bands](multiflex/22-xband.svg)
+
+The knob sets nothing up. It makes, changes and deletes no transverter, and it
+lists only the ones the radio reports: none of its own, and no band plan. So
+set the transverters up in SmartSDR, as its user guide shows (*How to
+Configure Transverters*): the name, up to four characters, the RF and IF
+frequencies, the LO error, Max Power and RX Only. One added, changed, no
+longer valid or deleted while the knob is connected is taken as the radio
+reports it, and on every reconnect the radio reports them all again.
+
+On a transverter the band's place shows its name, as the panadapter does in
+SmartSDR, and the readout every digit down to 100 Hz: 1296.000.0, or from
+10 GHz 10368.100.1.
+
+![On a transverter: its name, every digit to 100 Hz](multiflex/23-xvtr.svg)
+
+The dial tunes on from there, as on HF. The radio's API does not say where a
+transverter's band ends, so the knob does not guess: where the radio refuses
+a frequency — past the band's edge, between two bands, or on a band the radio
+does not have — the dial goes back to where the radio has the slice, and the
+face says **OUT OF RANGE** for 3 s. On the 6700's own 2 m the dial stops at
+135 and 165 MHz.
+
+Some frequencies belong to two bands: on a FLEX-6700, its own 2 m and a 2 m
+transverter, or two transverters with the same RF Freq. Their hint says
+**radio picks**. Two that land on the same frequency are listed once: the
+6700's own 2 m first, otherwise the first in SmartSDR's order. The knob asks
+the radio for the frequency, as SmartSDR's direct entry does, and the radio
+picks the band, as SmartSDR's user guide describes (*Multiple Copies of a
+Band*): the one the panadapter is on if it covers the frequency, otherwise the
+one used last. To be sure of one in particular, choose it once with SmartSDR's
+band button. The knob shows the name of the one the radio picked.
+
+**Listen only.** On these bands the knob only receives. PTT, **TUNE** and
+**ATU** are refused there with **LISTEN ONLY**, and the knob sends nothing for
+them. Choosing one of these bands changes nothing else: no transverter
+setting, drive, power, antenna or offset. SmartSDR, a Maestro and the radio
+itself transmit there as they are set up to. HF and 6 m are as ever.
+
+![PTT on a transverter: the knob only listens](multiflex/24-listen.svg)
+
+The knob learns the model from the radio: on the LAN from the radio's own
+broadcast, the one the configuration page lists radios from, and through
+SmartLink from the account's list. A FLEX-6700 on another subnet or behind a
+VPN is not heard, so the knob does not show its 2 m, but it still offers its
+transverters.
+
+Not offered, for now:
+
+- a transverter whose RF Freq is 54 MHz or below, such as a 6 m one. On the
+  knob it would be the radio's own 6 m.
+- 4 m, which FlexLib marks for the FLEX-6500 and FLEX-6700. The dial stops at
+  54 MHz on HF and 6 m, as before.
+- 2 m on any radio but the FLEX-6700. FlexLib gives no other model one, the
+  FLEX-6700R included.
+- a transverter that SmartSDR does not show as **Valid**.
+
+This is written from FlexRadio's documentation and FlexLib, and tried
+against a simulated radio on the LAN only: not yet on a FLEX-6700, with a
+transverter connected, or through SmartLink. Please say how it goes on yours.
 
 ## Swipes
 
@@ -259,7 +332,8 @@ held half a second opens [the antennas](#the-antennas) instead — and on the
 air a touch unkeys at once. The knob says why when the radio will not transmit:
 out of band, or another station on the air. The face turns red: SWR across
 the left half, forward power across the right, the microphone on the thin
-inner ring.
+inner ring. Above 6 m and on a transverter the knob keys nothing: **LISTEN
+ONLY** (see [Above 6 m](#above-6-m-2-m-and-transverters)).
 
 To transmit only while a finger stays on it, tick **Hold the PTT to transmit**
 under **Audio** on the configuration page; unticked, as the knob comes, PTT is

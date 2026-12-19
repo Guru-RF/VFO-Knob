@@ -1894,9 +1894,161 @@ static void radio(void)
     strcpy(st.tx_ant_names, "ANT1,ANT2,XVTA,XVTB");
 }
 
+/* ---- the radio's own bands beyond HF and 6 m (GitHub #52) ----
+ * As the flex client lists them for a FLEX-6700 with three transverters --
+ * one on 2 m beside its own -- in synthetic names and frequencies. */
+static const ui_xband_t XB[] = {
+    { "144",  144000000LL,   UI_XBAND_SHARED },
+    { "2m",   144200000LL,   UI_XBAND_SHARED | UI_XBAND_OWN },
+    { "1296", 1296000000LL,  0 },
+    { "10G",  10368000000LL, 0 },
+};
+
+/* The readout's digits as the face shows them, left to right: the labels on
+ * its row that are one digit -- or, from 10 GHz, the "10" -- separators and
+ * blanks left out. */
+typedef struct { int x; char t[4]; } dig_t;
+static int dig_walk(lv_obj_t *o, dig_t *d, int n)
+{
+    if (lv_obj_check_type(o, &lv_label_class) && visible(o) && n < 16) {
+        const char *t = lv_label_get_text(o);
+        const size_t l = strlen(t);
+        lv_area_t a;
+        lv_obj_get_coords(o, &a);
+        const int cy = (a.y1 + a.y2) / 2;
+        if (l >= 1 && l <= 2 && strspn(t, "0123456789") == l && cy >= 150 && cy <= 190) {
+            d[n].x = a.x1;
+            strcpy(d[n].t, t);
+            n++;
+        }
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) n = dig_walk(lv_obj_get_child(o, (int32_t)i), d, n);
+    return n;
+}
+static const char *readout(void)
+{
+    static char out[24];
+    dig_t d[16];
+    lv_obj_update_layout(lv_screen_active());
+    const int n = dig_walk(lv_screen_active(), d, 0);
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0 && d[j].x < d[j - 1].x; j--) { const dig_t t = d[j]; d[j] = d[j - 1]; d[j - 1] = t; }
+    out[0] = 0;
+    for (int i = 0; i < n; i++) strcat(out, d[i].t);
+    return out;
+}
+
+static void band_open(void) { tap_at(104, 122, 80); run(30); }      /* the band's place */
+
+/* A label inside the editor's panel, its parent, edge to edge. */
+static bool in_panel(lv_obj_t *l)
+{
+    if (!l) return false;
+    lv_area_t a, p;
+    lv_obj_update_layout(lv_screen_active());
+    lv_obj_get_coords(l, &a);
+    lv_obj_get_coords(lv_obj_get_parent(l), &p);
+    return a.x1 >= p.x1 + 4 && a.x2 <= p.x2 - 4;
+}
+
+static void xband_runs(const char *dir)
+{
+    ui_commit_t c;
+    radio(); st.freq_hz = 14074000; st.band_name[0] = 0; settle(); quiet();
+
+    where = "#52, a 6600 with no transverter: the chooser as ever, 160 m to 6 m";
+    CHECK(ui_set_xbands(NULL, 0));
+    band_open();
+    CHECK(ui_edit_active() && shown("BAND") && shown("20m"));
+    ui_edit_rotate(30); run(30);
+    CHECK(shown("6m"));
+    ui_edit_rotate(-30); run(30);
+    CHECK(shown("160m"));
+    ui_edit_rotate(5); run(30);
+    CHECK(shown("20m"));
+    tap_at(PANEL_X, PANEL_Y, 80); run(20);
+    CHECK(commit(&c) && c.have_freq && c.freq_hz == 14100000);
+    settle(); quiet();
+
+    where = "#52, a 6700 with transverters: after 6 m its own 2 m and theirs, by frequency";
+    CHECK(ui_set_xbands(XB, (uint8_t)(sizeof XB / sizeof XB[0])));
+    run(60);
+    band_open();
+    CHECK(shown("20m"));                                    /* on 20 m: 20 m */
+    ui_edit_rotate(5); run(30);
+    CHECK(shown("6m"));
+    ui_edit_rotate(1); run(30);
+    {
+        lv_obj_t *h = label_from(lv_screen_active(), "144.000");
+        CHECK(shown("144") && h && strstr(lv_label_get_text(h), "radio picks") && strstr(lv_label_get_text(h), "listen only"));
+        CHECK(in_panel(h));
+        if (h) printf("  144's hint: '%s'\n", lv_label_get_text(h));
+    }
+    picture(dir, "flex-band-shared");
+    ui_edit_rotate(1); run(30);
+    CHECK(shown("2m") && in_panel(label_from(lv_screen_active(), "144.200")));
+    ui_edit_rotate(1); run(30);
+    CHECK(shown("1296") && shown("1296.000 MHz  -  listen only"));
+    CHECK(in_panel(label_from(lv_screen_active(), "1296.000")));
+    picture(dir, "flex-band-1296");
+    ui_edit_rotate(1); run(30);
+    CHECK(shown("10G") && shown("10368.000 MHz  -  listen only"));
+    CHECK(in_panel(label_from(lv_screen_active(), "10368.000")));
+    ui_edit_rotate(3); run(30);
+    CHECK(shown("10G"));                                    /* the last */
+    picture(dir, "flex-band-10g");
+    where = "...the list held still while the chooser is open";
+    CHECK(ui_set_xbands(XB, 2));
+    run(60);
+    CHECK(shown("10G"));
+    where = "...tapped: the slice asked to its frequency, exactly";
+    tap_at(PANEL_X, PANEL_Y, 80); run(20);
+    CHECK(commit(&c) && c.have_freq && c.freq_hz == 10368000000LL);
+    CHECK(!ui_edit_active());
+    CHECK(ui_set_xbands(XB, (uint8_t)(sizeof XB / sizeof XB[0])));
+    settle(); quiet();
+
+    where = "#52, the radio on 10G at 10368.100.1: every digit, the 10 GHz layout, its name";
+    st.freq_hz = 10368100100LL; strcpy(st.band_name, "10G"); run(120);
+    printf("  10368.100100 MHz reads '%s'\n", readout());
+    CHECK(!strcmp(readout(), "103681001"));
+    CHECK(shown("10G"));
+    picture(dir, "flex-10g");
+    where = "...the chooser on it, by its name";
+    band_open();
+    CHECK(shown("10G") && shown("10368.000 MHz  -  listen only"));
+    tap_at(OUTSIDE_X, OUTSIDE_Y, 80); settle(); quiet();
+    CHECK(!commit(&c));
+
+    where = "#52, on 1296: the 1 GHz layout, its name";
+    st.freq_hz = 1296000000LL; strcpy(st.band_name, "1296"); run(120);
+    CHECK(!strcmp(readout(), "12960000"));
+    CHECK(shown("1296"));
+    picture(dir, "flex-1296");
+
+    where = "#52, on its own 2 m, no transverter: '2m', and the chooser on its own band";
+    st.freq_hz = 144050000; st.band_name[0] = 0; run(120);
+    CHECK(!strcmp(readout(), "14405000"));
+    CHECK(shown("2m"));
+    band_open();
+    CHECK(shown("2m") && label_from(lv_screen_active(), "144.200"));  /* nearer the 144's, not on it */
+    tap_at(OUTSIDE_X, OUTSIDE_Y, 80); settle(); quiet();
+
+    where = "#52, back on 20 m: as ever";
+    st.freq_hz = 14074000; st.band_name[0] = 0; run(120);
+    CHECK(!strcmp(readout(), "1407400") && shown("20m"));        /* " 14.074.00" */
+    band_open();
+    CHECK(shown("20m") && shown("turn to choose  -  tap to accept"));
+    tap_at(OUTSIDE_X, OUTSIDE_Y, 80); settle(); quiet();
+    CHECK(ui_set_xbands(NULL, 0));
+    run(60);
+}
+
 static void runs(const char *dir)
 {
     ui_commit_t c;
+
+    xband_runs(dir);
 
     where = "a tap keys once the finger has stayed off";
     radio(); settle(); quiet();

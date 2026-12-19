@@ -66,7 +66,8 @@ typedef struct {
      * its squelch in that dB (-150 open). And the band it is on, by the
      * receiver's own name -- another chosen from its list (ui_set_bands), not
      * for band_wait_s yet, every other listener moved with it. SAM where the
-     * receiver plays it (OpenWebRX+). */
+     * receiver plays it (OpenWebRX+). The multiflex firmware's band_name is
+     * the transverter the slice is on, "" for none (ui_set_xbands). */
     float    meter_lo, meter_hi;
     int16_t  users, sq_db;
     char     band_name[24];
@@ -271,6 +272,22 @@ typedef struct {
 } ui_band_t;
 /* False when the face was busy drawing: offer the list again. */
 bool ui_set_bands(const ui_band_t *bands, uint8_t n);
+
+/* The multiflex firmware's: the radio's own bands beyond HF and 6 m -- a
+ * FLEX-6700's 2 m, the transverters SmartSDR has -- after the chooser's own,
+ * by name, each landing on its frequency (GitHub #52). Listen only, all of
+ * them; SHARED: one frequency with another, where the radio picks. A no-op
+ * on every other firmware. */
+#define UI_XBANDS_MAX 17
+#define UI_XBAND_SHARED 1
+#define UI_XBAND_OWN    2
+typedef struct {
+    char    name[8];
+    int64_t hz;
+    uint8_t flags;
+} ui_xband_t;
+/* False when the face was busy drawing: offer the list again. */
+bool ui_set_xbands(const ui_xband_t *bands, uint8_t n);
 
 /* The telephone's calls, newest first, for the history the swipe from the
  * left brings: the knob turns through them, a tap on the panel calls back. */

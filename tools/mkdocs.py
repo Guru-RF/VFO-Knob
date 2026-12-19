@@ -379,7 +379,7 @@ SDR_BLUE = {"icom": "#5A9BFF", "multiflex": "#62BBFF"}   # ui.c SDR_HEX
 def face(pal, dbm=-85, band="40m", mode="LSB", filt="FIL2", digits="  7123" "00",
          active=5, step="100 Hz", agc="MID", gain_cap="P.AMP", gain="OFF",
          gain_known=True, sub=None, sdr=None, mem=None, rit="RIT 0", vol="40", mic="100",
-         receiver=False, ghz=False, sdr_note=None):
+         receiver=False, ghz=False, sdr_note=None, ten=False):
     """A radio firmware's receive face at a reading, in its palette (ui.c;
     mkrender's dial, with the options the guides need): `sub` for what is
     under the S-units, `sdr` a web SDR's level -- its thin line outside the
@@ -387,7 +387,7 @@ def face(pal, dbm=-85, band="40m", mode="LSB", filt="FIL2", digits="  7123" "00"
     not heard, in amber where its reading would be, and no line; `mem` =
     (group, name, line) for memory mode. `receiver`: a receiver radio's (the
     IC-R8600), RECEIVER on the slab and no RIT or microphone; `ghz` the
-    digits from 1 GHz up."""
+    digits from 1 GHz up, `ten` from 10 GHz."""
     md.use_palette(pal)
     s = [f'<rect x="0" y="0" width="360" height="360" fill="{md.BG}"/>',
          f'<path d="{md.arc_path(md.ARC_ROT, md.ARC_ROT + md.ARC_SPAN, md.RC)}" fill="none" '
@@ -424,7 +424,7 @@ def face(pal, dbm=-85, band="40m", mode="LSB", filt="FIL2", digits="  7123" "00"
         s += [md.text(104, 129, band, 20, md.ACCENT), md.text(180, 129, mode, 20, md.TEXT),
               md.text(256, 129, filt, 20, md.TEXT2),
               md.readout(digits, colour=md.TEXT, sep_colour=md.LABEL, underline=active,
-                         after_colour=md.TEXT2, active_colour=md.ACCENT_HI, ghz=ghz)]
+                         after_colour=md.TEXT2, active_colour=md.ACCENT_HI, ghz=ghz, ten=ten)]
     if receiver:
         s += [md.text(124, 227, step, 20, md.ACCENT),
               md.icon_readout(236, 227, md.speaker, vol, md.TEXT2),
@@ -990,6 +990,20 @@ def multiflex_pictures():
     out["21-dsp"] = knob("flex-21", "The menu's DSP: NR, on",
                          f + editor("DSP", "NR"), turn(),
                          "turn past MEM  \u00b7  lit when on  \u00b7  a tap switches it")
+    # GitHub #52: past 6 m, the radio's own bands -- a FLEX-6700's 2 m, the
+    # transverters SmartSDR has set up -- each on its frequency, listen only
+    # (ui.c's XBANDS; the hint as ui.c fits it). Sample names and frequencies.
+    md.use_palette("multiflex")
+    out["22-xband"] = knob("flex-22", "Past 6 m: the radio's own bands",
+                           f + editor("BAND", "1296", hint="1296.000 MHz  -  listen only"), turn(),
+                           "tap the band  \u00b7  after 6m: a 6700's 2m, then SmartSDR's transverters")
+    x10 = dict(R, dbm=-103, band="10G", digits="10368" "100" "1", active=7)
+    out["23-xvtr"] = knob("flex-23", "On a transverter: its name, every digit to 100 Hz",
+                          face("multiflex", ten=True, **x10), turn(),
+                          "10368.100.1 MHz  \u00b7  past its band the radio refuses: the dial comes back")
+    out["24-listen"] = knob("flex-24", "PTT on a transverter: the knob only listens",
+                            face("multiflex", ten=True, **x10) + warning("LISTEN ONLY", "FlexRadio"),
+                            tap(180, 300), "no key, no tune carrier, no tuner  \u00b7  HF and 6 m as ever")
     return out
 
 

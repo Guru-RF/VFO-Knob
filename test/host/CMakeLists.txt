@@ -104,7 +104,7 @@ endforeach()
 # few names from stub/.
 set(FLEX ${CMAKE_CURRENT_SOURCE_DIR}/../../components/flex_client)
 add_library(flex_parse STATIC ${FLEX}/flex_parse.c)
-target_include_directories(flex_parse PUBLIC ${FLEX})
+target_include_directories(flex_parse PUBLIC ${FLEX} ${FLEX}/include)
 target_compile_options(flex_parse PRIVATE -Wall -Wextra -Wpedantic -Werror)
 foreach(t test_flex_parse test_radio_list)
     add_executable(${t} src/${t}.c)
@@ -691,7 +691,7 @@ if(KIWI_TLS)
         ${CMP}/flex_client/flex_mic_web.c
         ${CMP}/flex_client/flex_parse.c
         ${KIWI_TLS_SRCS})
-    target_include_directories(flex_web_host PRIVATE shim ${CMP}/flex_client ${KIWI}
+    target_include_directories(flex_web_host PRIVATE shim ${CMP}/flex_client ${CMP}/flex_client/include ${KIWI}
                                ${CMP}/net_prov/include ${CMP}/radio/include ${CMP}/webcfg/include
                                ${CMP}/ota/include ${CMP}/bt_link/include ${CMP}/ui/include ${CMP}/usb_net/include
                                ${CMP}/audio/include ${CMP}/board/include ${CMP}/netlog/include

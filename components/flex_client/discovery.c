@@ -179,6 +179,24 @@ bool disc_lan_name(int i, char *name, size_t cap)
     return true;
 }
 
+bool disc_model_at(const char *ip, char *model, size_t cap)
+{
+    if (cap) model[0] = 0;
+    if (!ip || !ip[0] || !cap) return false;
+    const uint32_t t = now_ms();
+    int at = -1;
+    taskENTER_CRITICAL(&s_lock);
+    /* Two at one address -- one radio there after another -- the one heard
+     * last. */
+    for (int k = 0; k < DISC_MAX; k++)
+        if (fresh(&s_list[k], t) && !strcmp(s_list[k].r.ip, ip) && s_list[k].r.model[0] &&
+            (at < 0 || t - s_list[k].t_seen < t - s_list[at].t_seen))
+            at = k;
+    if (at >= 0) strlcpy(model, s_list[at].r.model, cap);
+    taskEXIT_CRITICAL(&s_lock);
+    return at >= 0;
+}
+
 esp_err_t disc_lan_use(int i)
 {
     flex_disc_t *r = heap_caps_malloc(sizeof *r, MALLOC_CAP_SPIRAM);
