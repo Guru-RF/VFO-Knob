@@ -106,7 +106,7 @@ an emergency or a type you watch for called out, and a tap for an
 aircraft's route. See [ADS-B Radar](#ads-b-radar).
 
 With the **AIS Radar** firmware (a beta) the knob is the same radar for the
-ships round you, from AISStream.io with a free key of your own, or your own
+ships round you, from Open Waters with a free token of your own, or your own
 AIS-catcher: each ship coloured by its kind, an AIS-SART or a ship you watch
 for called out, and a tap for where it is bound. See [AIS Radar](#ais-radar).
 
@@ -827,7 +827,8 @@ ships, north up, the middle a harbour or a place you choose. Step by step:
 
 | | |
 |---|---|
-| **Radar** | On the configuration page: the middle, a harbour by its name or a place in degrees, Westende until set; the ships from AISStream.io, with a free key of your own (kept on the SD card, never shown again), or from your own AIS-catcher; the units; every ship and aid, ships only, or ships under way; harbours, coasts and borders, the sweep; the ships to call out, by MMSI or name. |
+| **Radar** | On the configuration page: the middle, a harbour by its name or a place in degrees, Westende until set; the ships from Open Waters, with a free personal token of your own (kept on the SD card, never shown again; an AISStream.io key of an older firmware is dropped, AISStream.io having announced its end on 31 December 2026), or from your own AIS-catcher; the units; every ship and aid, ships only, or ships under way; harbours, coasts and borders, the sweep; the ships to call out, by MMSI or name. |
+| **Data sources** | Open Waters AIS and the sources it gathers, each credited under **Data sources** on the configuration page and in [the guide](docs/ais.md#where-the-ships-come-from); its coverage is what its receivers hear. Not for navigation. |
 | **The dial** | The range, a detent a range with a click: 1 to 50 NM or miles, 2 to 90 km. |
 | **The ships** | Under way an arrow along the course, at rest a dot, an aid to navigation a diamond; coloured by kind, labelled with name and speed, or moored, at anchor. A tap on one: its card — kind and size, where it is bound and when, speed and course, status and draught, where it is, its MMSI and call sign. |
 | **Alerts** | An AIS-SART, a man-overboard device or an EPIRB always shows, ringed in red, called out at the top, with a buzz; a ship on the list in gold, with a click. |

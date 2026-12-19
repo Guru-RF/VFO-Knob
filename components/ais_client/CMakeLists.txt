@@ -1,5 +1,5 @@
 # The AIS Radar firmware's client: the ships round the radar's middle, from
-# AISStream.io's stream (ais_ws.c, a WebSocket over components/kiwi_proto's
+# Open Waters' stream (ais_ws.c, a WebSocket over components/kiwi_proto's
 # TLS, inflated by the S3 ROM's tinfl) or an AIS-catcher of one's own, and
 # the radar's settings on the configuration page (ais_web.c) (VFO_RADIO=ais).
 # The map: ADS-B Radar's coasts and borders, and the harbours

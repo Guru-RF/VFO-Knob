@@ -84,7 +84,7 @@ A name too long for the panel is shown in smaller type, so it fits.
 | **Telephone** | a SIP telephone account: the knob is the handset |
 | **EpiBeam** | a phased array's beam switch, a 4-square or 8 directions, for EpiCenter: a beta |
 | **ADS-B Radar** | a radar of the aircraft round you, from an ADS-B feed or your own receiver |
-| **AIS Radar** | a radar of the ships round you, from AISStream.io or your own AIS-catcher: a beta |
+| **AIS Radar** | a radar of the ships round you, from Open Waters or your own AIS-catcher: a beta |
 | **Clock** | a clock for the shack: local time, UTC, four faces, ten alarms |
 | **Weather** | a weather station for one place, from Open-Meteo's forecast |
 | **WiFi Test** | the WiFi network measured, for a knob whose links drop: its signal, every drop and why, pings, the channels |

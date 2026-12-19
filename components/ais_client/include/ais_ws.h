@@ -1,4 +1,4 @@
-/* A WebSocket client for AISStream.io's stream (components/ais_client): a
+/* A WebSocket client for Open Waters' stream (components/ais_client): a
  * connection over TLS (components/kiwi_proto kiwi_tls) or in the clear, its
  * upgrade offering permessage-deflate, and its messages read whole --
  * fragments joined, a compressed one inflated (the S3 ROM's tinfl; zlib on
@@ -22,11 +22,13 @@ typedef struct ais_ws ais_ws_t;
 enum { AIS_WS_MSG = 1, AIS_WS_NONE = 0, AIS_WS_CLOSED = -2, AIS_WS_FAILED = -1 };
 
 /* Connected and upgraded to `url` (ws:// or wss://, host, port, path):
- * NULL and why in a few words ("no answer", "HTTP 401", "certificate")
- * otherwise. `deflate`: permessage-deflate offered; ais_ws_deflated() says
- * whether the server took it. `ua` the User-Agent. */
+ * NULL and why in a few words ("no answer", "HTTP 429", "certificate")
+ * otherwise, and the answer's Retry-After in *retry_after when it gave one
+ * in seconds (else 0; retry_after may be NULL). `deflate`: permessage-
+ * deflate offered; ais_ws_deflated() says whether the server took it.
+ * `ua` the User-Agent. */
 ais_ws_t *ais_ws_open(const char *url, bool deflate, const char *ua, bool (*go_on)(void *), void *ctx,
-                      char *why, size_t wn);
+                      char *why, size_t wn, int *retry_after);
 
 /* A text message, masked as a client's must be. False when the connection
  * would not take it. */

@@ -1,12 +1,14 @@
-/* AIS Radar's arithmetic (components/vfo_core/src/ais.c): AISStream.io's
- * messages read without a tree -- positions of either class, a ship's
- * static data and a class B's two parts, an aid, the confirmation and an
- * error, whatever order their members come in, the "not available" values
- * left unknown; what a message says laid over what was known; the
- * subscription and its box; an AIS-catcher's ship list, nearest first and
- * within range; the kinds, the names, the alerts and the watch list; the
- * ranges; and the harbours' table as committed (components/ais_client/
- * tables). Ships and numbers are made up. */
+/* AIS Radar's arithmetic (components/vfo_core/src/ais.c): Open Waters'
+ * stream, in aisstream.io's wire format, read without a tree -- positions
+ * of either class, a ship's static data and a class B's two parts, an aid,
+ * the confirmation and the errors, whatever order their members come in,
+ * the "not available" values left unknown; what a message says laid over
+ * what was known; the subscription and its box, the longest token whole;
+ * what an error says and the waits after each end, the rate they make; a
+ * form field whole or not at all; an AIS-catcher's ship list, nearest first
+ * and within range; the kinds, the names, the alerts and the watch list;
+ * the ranges; and the harbours' table as committed (components/ais_client/
+ * tables). Ships, tokens and numbers are made up. */
 #include "tiny.h"
 #include "ais.h"
 #include "adsb.h"
@@ -195,6 +197,8 @@ static void test_sub(void)
     CHECK(!ais_stream_sub("a\"b", MID_LAT, MID_LON, 12, b, sizeof b));
     CHECK(!ais_stream_sub("0123abcd", MID_LAT, MID_LON, 12, b, 40));
 
+    CHECK(!ais_stream_sub("0123 abcd", MID_LAT, MID_LON, 12, b, sizeof b));
+
     CASE("the box: wider in longitude as the meridians close, held at the poles and the date line");
     double a1, o1, a2, o2;
     ais_box(60, 179.9, 30, &a1, &o1, &a2, &o2);
@@ -203,6 +207,212 @@ static void test_sub(void)
     CHECK_EQ((long)o2, 180);
     ais_box(89.9, 0, 30, &a1, &o1, &a2, &o2);
     CHECK(a2 <= 90);
+}
+
+/* A token of n characters, every one a token may have, in turn. */
+static void token(char *k, size_t n)
+{
+    size_t j = 0;
+    for (unsigned c = 0x21; j < n; c = c >= 0x7E ? 0x21 : c + 1)
+        if (c != '"' && c != '\\') k[j++] = (char)c;
+    k[n] = 0;
+}
+
+static void test_token(void)
+{
+    static char k[AIS_KEY_MAX + 2], b[AIS_SUB_MAX];
+
+    CASE("Open Waters' token: 1 to 1023 characters, printable, without a space, a quote or a backslash");
+    token(k, AIS_KEY_MAX);
+    CHECK(ais_key_ok(k));
+    token(k, AIS_KEY_MAX + 1);
+    CHECK(!ais_key_ok(k));
+    CHECK(ais_key_ok("x"));
+    CHECK(ais_key_ok("ak1.AZaz09-_~+/=!#$%&'()*,:;<>?@[]^`{|}"));
+    CHECK(!ais_key_ok(""));
+    CHECK(!ais_key_ok(NULL));
+    CHECK(!ais_key_ok("ak1.a b"));
+    CHECK(!ais_key_ok("ak1.a\"b"));
+    CHECK(!ais_key_ok("ak1.a\\b"));
+    CHECK(!ais_key_ok("ak1.a\tb"));
+    CHECK(!ais_key_ok("ak1.a\x7f"));
+    CHECK(!ais_key_ok("ak1.\xc3\xa9"));
+
+    CASE("the subscription with the longest token: the token whole, as it is, in AIS_SUB_MAX anywhere");
+    token(k, AIS_KEY_MAX);
+    static const double AT[][2] = { { -89.5, -179.5 }, { 89.5, 179.5 }, { -0.01, -0.01 }, { MID_LAT, MID_LON } };
+    for (size_t i = 0; i < sizeof AT / sizeof AT[0]; i++) {
+        CHECK(ais_stream_sub(k, AT[i][0], AT[i][1], 50 * 1.25f, b, sizeof b));
+        const char *p = strstr(b, "\"APIKey\":\"");
+        CHECK(p && !strncmp(p + 10, k, AIS_KEY_MAX) && p[10 + AIS_KEY_MAX] == '"');
+        /* ...and not a byte more than it needs */
+        const size_t need = strlen(b) + 1;
+        CHECK(ais_stream_sub(k, AT[i][0], AT[i][1], 50 * 1.25f, b, need));
+        CHECK(!ais_stream_sub(k, AT[i][0], AT[i][1], 50 * 1.25f, b, need - 1));
+    }
+    token(k, AIS_KEY_MAX + 1);
+    CHECK(!ais_stream_sub(k, MID_LAT, MID_LON, 12, b, sizeof b));
+
+    CASE("the source: Open Waters where AISStream was, its number kept");
+    CHECK_EQ(AIS_SRC_OPENWATERS, 0);
+    CHECK_EQ(AIS_SRC_CATCHER, 1);
+    CHECK_STR(ais_src_name(AIS_SRC_OPENWATERS), "Open Waters");
+    CHECK_STR(ais_src_name(AIS_SRC_CATCHER), "your AIS-catcher");
+    CHECK(ais_src_ok(0) && ais_src_ok(1) && !ais_src_ok(2) && !ais_src_ok(-1));
+}
+
+static void test_errors(void)
+{
+    ais_ship_t u;
+    uint32_t f;
+    bool comp;
+    char why[48];
+
+    CASE("Open Waters' error frames, each the stream's last: what they say, whole or cut to fit");
+    static const char *const ERR[] = {
+        "Api Key Is Not Valid", "Subscription Object Is Malformed", "Bounding Box Not Allowed For This Key",
+        "Too Many MMSI Filters For This Key", "concurrent connections per user exceeded",
+    };
+    for (size_t i = 0; i < sizeof ERR / sizeof ERR[0]; i++) {
+        char js[128];
+        snprintf(js, sizeof js, "{\"error\": \"%s\"}", ERR[i]);
+        CHECK_EQ(ais_stream_parse(js, strlen(js), &u, &f, &comp, why, sizeof why), AIS_MSG_ERROR);
+        CHECK_STR(why, ERR[i]);
+    }
+    static const char HELD[] = "{\"error\":\"held: 4m59s left, for asking past the connect limit; wait for "
+                               "Retry-After\"}";
+    CHECK_EQ(ais_stream_parse(HELD, strlen(HELD), &u, &f, &comp, why, sizeof why), AIS_MSG_ERROR);
+    CHECK(!strncmp(why, "held: 4m59s", 11) && strlen(why) == sizeof why - 1);
+
+    CASE("what an error says: the token, its streams all in use, held -- the box or a filter is no token's fault");
+    CHECK_EQ(ais_stream_err("Api Key Is Not Valid"), AIS_ERR_KEY);
+    CHECK_EQ(ais_stream_err("api key is not valid"), AIS_ERR_KEY);
+    CHECK_EQ(ais_stream_err("concurrent connections per user exceeded"), AIS_ERR_BUSY);
+    CHECK_EQ(ais_stream_err("held: 4m59s left"), AIS_ERR_HELD);
+    CHECK_EQ(ais_stream_err("Held: 30s"), AIS_ERR_HELD);
+    CHECK_EQ(ais_stream_err("Bounding Box Not Allowed For This Key"), AIS_ERR_OTHER);
+    CHECK_EQ(ais_stream_err("Too Many MMSI Filters For This Key"), AIS_ERR_OTHER);
+    CHECK_EQ(ais_stream_err("Subscription Object Is Malformed"), AIS_ERR_OTHER);
+    CHECK_EQ(ais_stream_err("withheld: no"), AIS_ERR_OTHER);
+    CHECK_EQ(ais_stream_err(""), AIS_ERR_OTHER);
+    CHECK_EQ(ais_stream_err(NULL), AIS_ERR_OTHER);
+}
+
+static void test_retry(void)
+{
+    CASE("the waits: no connection, or one lost, a little longer each time in a row");
+    static const int OPEN[] = { 5, 5, 5, 20, 20, 20, 60, 60 };
+    for (int i = 0; i < 8; i++) {
+        CHECK_EQ(ais_retry_s(AIS_END_OPEN, i, 0), OPEN[i]);
+        CHECK_EQ(ais_retry_s(AIS_END_LOST, i, 0), OPEN[i]);
+    }
+    CHECK_EQ(ais_retry_s(AIS_END_OPEN, 1000, 0), 60);
+
+    CASE("refused: the token, its streams in use, a box or a subscription -- minutes, and more in a row");
+    CHECK_EQ(ais_retry_s(AIS_END_KEY, 0, 0), 120);
+    CHECK_EQ(ais_retry_s(AIS_END_KEY, 1, 0), 120);
+    CHECK_EQ(ais_retry_s(AIS_END_KEY, 2, 0), 600);
+    CHECK_EQ(ais_retry_s(AIS_END_KEY, 4, 0), 1800);
+    CHECK_EQ(ais_retry_s(AIS_END_BUSY, 0, 0), 120);
+    CHECK_EQ(ais_retry_s(AIS_END_BUSY, 9, 0), 1800);
+    CHECK_EQ(ais_retry_s(AIS_END_REFUSED, 0, 0), 600);
+    CHECK_EQ(ais_retry_s(AIS_END_REFUSED, 2, 0), 1800);
+    CHECK_EQ(ais_retry_s(AIS_END_EARLY, 0, 0), 20);
+    CHECK_EQ(ais_retry_s(AIS_END_EARLY, 3, 0), 60);
+    CHECK_EQ(ais_retry_s(AIS_END_EARLY, 6, 0), 300);
+    CHECK_EQ(ais_retry_s(AIS_END_UNCONFIRMED, 0, 0), 20);
+    CHECK_EQ(ais_retry_s(AIS_END_UNCONFIRMED, 6, 0), 300);
+
+    CASE("past the limits: minutes, more in a row, and never sooner than Retry-After asks; held, longer");
+    CHECK_EQ(ais_retry_s(AIS_END_LIMIT, 0, 37), 120);
+    CHECK_EQ(ais_retry_s(AIS_END_LIMIT, 0, 1), 120);
+    CHECK_EQ(ais_retry_s(AIS_END_LIMIT, 0, 0), 120);
+    CHECK_EQ(ais_retry_s(AIS_END_LIMIT, 0, 300), 301);
+    CHECK_EQ(ais_retry_s(AIS_END_LIMIT, 2, 0), 600);
+    CHECK_EQ(ais_retry_s(AIS_END_LIMIT, 0, 999999), 86400);
+    CHECK_EQ(ais_retry_s(AIS_END_LIMIT, 9, 3600), 3601);
+    CHECK_EQ(ais_retry_s(AIS_END_HELD, 0, 0), 300);
+    CHECK_EQ(ais_retry_s(AIS_END_HELD, 2, 0), 1800);
+    CHECK_EQ(ais_retry_s(AIS_END_HELD, 4, 0), 3600);
+    CHECK_EQ(ais_retry_s(AIS_END_HELD, 0, 7200), 7201);
+
+    CASE("the rate: whatever the ends in a row, 12 connects a minute at most -- Open Waters counts 20 an address");
+    for (int end = 0; end < AIS_ENDS; end++) {
+        for (int ra = 0; ra <= 1; ra++) {
+            int n = 0, fails = 0, t = 0;
+            while (t < 60) {
+                n++;
+                const int w = ais_retry_s(end, fails++, ra);
+                CHECK(w >= AIS_RETRY_MIN_S);
+                t += w;
+            }
+            CHECK(n <= 60 / AIS_RETRY_MIN_S);
+            /* ...and an hour of it, far fewer */
+            while (t < 3600) {
+                n++;
+                t += ais_retry_s(end, fails++, ra);
+            }
+            CHECK(n <= 80);
+        }
+        CHECK(ais_retry_s(end, 0, 500) >= 501);
+    }
+    CHECK_EQ(ais_retry_s(-1, 0, 0), 60);
+    CHECK_EQ(ais_retry_s(AIS_ENDS, 0, 0), 60);
+
+    CASE("a wait cut short by new settings: never the server's, a refused token's only by another token");
+    CHECK(!ais_retry_cut(AIS_END_LIMIT, true));
+    CHECK(!ais_retry_cut(AIS_END_HELD, true));
+    CHECK(!ais_retry_cut(AIS_END_KEY, false));
+    CHECK(ais_retry_cut(AIS_END_KEY, true));
+    CHECK(!ais_retry_cut(AIS_END_BUSY, false));
+    CHECK(ais_retry_cut(AIS_END_BUSY, true));
+    CHECK(ais_retry_cut(AIS_END_OPEN, false));
+    CHECK(ais_retry_cut(AIS_END_LOST, false));
+    CHECK(ais_retry_cut(AIS_END_REFUSED, false));
+    CHECK(ais_retry_cut(AIS_END_EARLY, false));
+    CHECK(ais_retry_cut(AIS_END_UNCONFIRMED, false));
+}
+
+static void test_form(void)
+{
+    char o[8];
+
+    CASE("a form field: by its whole name, %-escapes and '+' undone, whole or not at all");
+    CHECK_EQ(ais_form_field("a=1&key=ab%2Bc+d&b=2", "key", o, sizeof o), 1);
+    CHECK_STR(o, "ab+c d");
+    CHECK_EQ(ais_form_field("a=1", "key", o, sizeof o), 0);
+    CHECK_EQ(ais_form_field("keyclear=1", "key", o, sizeof o), 0);
+    CHECK_EQ(ais_form_field("xkey=1&key=2", "key", o, sizeof o), 1);
+    CHECK_STR(o, "2");
+    CHECK_EQ(ais_form_field("key=", "key", o, sizeof o), 1);
+    CHECK_STR(o, "");
+    CHECK_EQ(ais_form_field("key&a=1", "key", o, sizeof o), 1);
+    CHECK_STR(o, "");
+    CHECK_EQ(ais_form_field("key=1234567", "key", o, sizeof o), 1);
+    CHECK_STR(o, "1234567");
+    CHECK_EQ(ais_form_field("key=12345678", "key", o, sizeof o), -1);
+    CHECK_EQ(ais_form_field("key=%41%4", "key", o, sizeof o), -1);
+    CHECK_EQ(ais_form_field("key=%zz", "key", o, sizeof o), -1);
+    CHECK_EQ(ais_form_field("key=a%00b", "key", o, sizeof o), -1);
+    CHECK_EQ(ais_form_field("key=a%0", "key", o, sizeof o), -1);
+    CHECK_EQ(ais_form_field(NULL, "key", o, sizeof o), 0);
+
+    CASE("the longest token, every character escaped: whole; one more: refused, nothing cut");
+    static char k[AIS_KEY_MAX + 2], body[3 * (AIS_KEY_MAX + 1) + 16], back[AIS_KEY_MAX + 1];
+    for (int n = AIS_KEY_MAX; n <= AIS_KEY_MAX + 1; n++) {
+        token(k, (size_t)n);
+        size_t j = (size_t)snprintf(body, sizeof body, "src=0&key=");
+        for (int i = 0; i < n; i++) j += (size_t)snprintf(body + j, sizeof body - j, "%%%02X", (unsigned char)k[i]);
+        snprintf(body + j, sizeof body - j, "&units=1");
+        memset(back, 'x', sizeof back);
+        const int r = ais_form_field(body, "key", back, sizeof back);
+        if (n == AIS_KEY_MAX) {
+            CHECK_EQ(r, 1);
+            CHECK_STR(back, k);
+        } else {
+            CHECK_EQ(r, -1);
+        }
+    }
 }
 
 static void test_catcher(void)
@@ -433,6 +643,10 @@ int main(void)
     test_stream();
     test_merge();
     test_sub();
+    test_token();
+    test_errors();
+    test_retry();
+    test_form();
     test_catcher();
     test_kinds();
     test_ranges();

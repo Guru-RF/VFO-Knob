@@ -344,12 +344,12 @@ body.pwforce .wrap>:not(.pwkeep){display:none!important}
      Natural Earth's ports; or a place in degrees, north and east positive &mdash; your
      station's, say, or a stretch of coast. Left empty, it is Westende. North is up.</p>
   <label for="aisrc">Ships from</label>
-  <select id="aisrc"><option value="0">AISStream.io (a free key of your own)</option>
+  <select id="aisrc"><option value="0">Open Waters (a free token of your own)</option>
     <option value="1">Your own AIS-catcher</option></select>
-  <div id="aikeyrow"><label for="aikey">Your AISStream API key</label>
-    <input id="aikey" type="password" maxlength="71" autocomplete="off" autocapitalize="none"
+  <div id="aikeyrow"><label for="aikey">Your Open Waters token</label>
+    <input id="aikey" type="password" maxlength="1023" autocomplete="off" autocapitalize="none"
            autocorrect="off" spellcheck="false">
-    <label class="chk"><input type="checkbox" id="aikeyclr"> Forget the key</label></div>
+    <label class="chk"><input type="checkbox" id="aikeyclr"> Forget the token</label></div>
   <div id="aiurlrow" hidden><label for="aiurl">Your AIS-catcher's address</label>
     <input id="aiurl" maxlength="127" placeholder="http://192.168.1.20:8100" autocapitalize="none"
            autocorrect="off" spellcheck="false"></div>
@@ -376,9 +376,34 @@ body.pwforce .wrap>:not(.pwkeep){display:none!important}
      and the knob buzzes. The range is the dial's: a detent a range, from 1 to 50 NM (2 to 90 km).
      A tap on a ship shows its card: what it is, where it is bound, its speed and course.</p>
   <p class="note" id="aifeed"></p>
-  <p class="note">The ships: <a href="https://aisstream.io">AISStream.io</a>, from receivers all over
-     the world, or <a href="https://github.com/jvde-github/AIS-catcher">AIS-catcher</a> on a receiver of
-     your own. The map: Natural Earth, public domain.</p>
+  <p class="note">The ships: <a href="https://openwaters.io/ais/">Open Waters AIS</a> and the sources it
+     gathers, credited below &mdash; or <a href="https://github.com/jvde-github/AIS-catcher">AIS-catcher</a>
+     on a receiver of your own. Not for navigation. The map: Natural Earth, public domain.</p>
+  <details id="aicredits"><summary class="note" style="cursor:pointer">Data sources</summary>
+  <p class="note">Open Waters' stream does not say which source each ship came from, so all of them are named,
+     in the words <a href="https://openwaters.io/ais/faq/license/">Open Waters gives</a>; each source's own
+     terms apply:</p>
+  <ul class="note">
+    <li>Contains data under the <a href="https://data.norge.no/nlod/en/2.0">Norwegian Licence for Open
+      Government Data (NLOD) 2.0</a> distributed by the <a
+      href="https://www.kystverket.no/sjotransport-og-havn/ais/tilgang-pa-ais-data/">Norwegian Coastal
+      Administration</a>.</li>
+    <li><a href="https://www.barentswatch.no/en/articles/api-terms-and-conditions/">Data delivered by
+      BarentsWatch</a>. AIS data from the <a
+      href="https://www.kystverket.no/sjotransport-og-havn/ais/tilgang-pa-ais-data/">Norwegian Coastal
+      Administration</a> under <a href="https://data.norge.no/nlod/en/2.0">NLOD 2.0</a>.</li>
+    <li>Source: <a href="https://www.digitraffic.fi/en/terms-of-service/">Fintraffic / digitraffic.fi</a>,
+      license <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</li>
+    <li>Contains information from the <a href="https://openwaters.io/ais/faq/license/">Open Waters AIS
+      volunteer database</a>, available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open
+      Database License (ODbL) 1.0</a>.</li>
+    <li>Data: <a href="https://www.aishub.net">AISHub contributors</a>.</li>
+    <li><a href="https://aisstream.io">aisstream.io</a>, until it closes at the end of 2026: no reuse terms
+      published.</li>
+  </ul>
+  <p class="note">Open Waters is free for non-commercial use within its limits; commercial use needs one of
+     its plans, contributor access or its permission (<a href="https://openwaters.io/terms/">its terms</a>).</p>
+  </details>
 </section>
 
 <section id="wxsec" hidden>
@@ -2437,10 +2462,10 @@ let aiHasKey=false;
 function aisSrc(){
   const own=$('aisrc').value==='1';
   $('aiurlrow').hidden=!own; $('aikeyrow').hidden=own; $('airefrrow').hidden=!own;
-  $('aikey').placeholder=aiHasKey?'set: leave empty to keep it':'from aisstream.io, signed in with GitHub';
+  $('aikey').placeholder=aiHasKey?'set: leave empty to keep it':'from openwaters.io, made in your account';
   $('aisrcnote').innerHTML=own
     ?'Your AIS-catcher is asked for its <b>ships.json</b>, every few seconds: its address, and <b>/ships.json</b> is added when no path is given.'
-    :'AISStream.io sends the ships round the middle as they report, over one connection kept open. Its key is free: sign in at <a href="https://aisstream.io/apikeys">aisstream.io</a> with GitHub and make one. The knob keeps it on its card, never shows it again here, and never logs it.';
+    :'Open Waters sends the ships round the middle as they report, over one connection kept open. A personal token is free: make one in an account at <a href="https://openwaters.io/account/ais/tokens">openwaters.io</a> and paste it here, whole. A key of AISStream.io, which closes at the end of 2026, does not work here. The knob keeps the token on its card, never shows it again here, and never logs it.';
 }
 $('aisrc').onchange=aisSrc;
 /* A place typed: the harbour is no longer the middle. */

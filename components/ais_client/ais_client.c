@@ -1,15 +1,24 @@
 /* The AIS Radar firmware's radio.h: there is no radio, but the ships round
  * the radar's middle. See ais_client.h.
  *
- * AISStream.io: one WebSocket kept open, the subscription a box round the
- * radar's circle -- a little wider than its range, and never under
- * BOX_MIN_NM, so that a turn of the dial out finds the ships near already
- * there -- sent again when the dial or the page moves it. Each message is
- * one ship's position or its static data, laid over what is known of it by
- * its MMSI; a ship not heard for STALE_S is let go. A connection that ends
- * is opened again after a wait that grows; one that ends before the
- * subscription is confirmed was most likely refused its key, and waits
- * longest.
+ * Open Waters (wss://ais.openwaters.io/v0/stream, aisstream.io's wire
+ * format, with the owner's own token): one WebSocket kept open, the
+ * subscription a box round the radar's circle -- a little wider than its
+ * range, and never under BOX_MIN_NM, so that a turn of the dial out finds
+ * the ships near already there -- sent again when the dial or the page
+ * moves it, not more than once a second. Each message is one ship's
+ * position or its static data, laid over what is known of it by its MMSI;
+ * a ship not heard for STALE_S is let go. A connection that ends is opened
+ * again after a wait that grows with each end in a row (vfo_core
+ * ais_retry_s): seconds when it was lost, minutes when the token or the
+ * subscription was refused, never sooner than Retry-After asks, and never
+ * within AIS_RETRY_MIN_S of the last -- Open Waters counts 20 connects a
+ * minute an address, and holds a client that keeps asking past them. New
+ * settings cut a wait short, but never one the server set. The User-Agent
+ * names the knob, as Open Waters asks of every client.
+ *
+ * The last-known positions Open Waters keeps (/v1/vessels) are not asked:
+ * the radar fills as ships are heard (docs/ais.md).
  *
  * An AIS-catcher: its ship list asked every Refresh seconds, on a kept
  * connection, as ADS-B Radar asks a feed. */
@@ -44,7 +53,7 @@ extern const uint8_t map_bin_end[]     asm("_binary_map_bin_end");
 extern const uint8_t ports_bin_start[] asm("_binary_ports_bin_start");
 extern const uint8_t ports_bin_end[]   asm("_binary_ports_bin_end");
 
-#define STREAM_URL   "wss://stream.aisstream.io/v0/stream"
+#define STREAM_URL   "wss://ais.openwaters.io/v0/stream"   /* never another: no setting moves it */
 #define TABLE        700                 /* ships known: the box is wider than the circle */
 #define STALE_S      600                 /* a ship not heard so long let go */
 #define PUBLISH_MS   2000
@@ -212,62 +221,77 @@ static void hand_over(double lat, double lon, float nm, int64_t now)
     publish(s_work, n, known);
 }
 
-/* --------------------------------------------------------------- AISStream */
+/* --------------------------------------------------------------- Open Waters */
 
 typedef struct { unsigned gen; } want_t;
 
 static bool still_wanted(void *ctx) { return atomic_load(&s_gen) == ((want_t *)ctx)->gen; }
 
+/* The token, net_prov's, for one connection's subscriptions: the task's
+ * own, in PSRAM, wiped when the connection ends; the subscription's text
+ * wiped as soon as it is sent. */
+EXT_RAM_BSS_ATTR static char s_key[AIS_KEY_MAX + 1];
+EXT_RAM_BSS_ATTR static char s_sub[AIS_SUB_MAX];
+
 static bool subscribe(ais_ws_t *w, const net_ais_t *c)
 {
-    char sub[640];
     const float nm = fmaxf(ais_range_nm(c->units, c->range) * BOX_WIDER, BOX_MIN_NM);
-    if (!ais_stream_sub(c->key, c->lat_e6 / 1e6, c->lon_e6 / 1e6, nm, sub, sizeof sub)) return false;
-    return ais_ws_send_text(w, sub, strlen(sub));
+    bool ok = ais_stream_sub(s_key, c->lat_e6 / 1e6, c->lon_e6 / 1e6, nm, s_sub, sizeof s_sub);
+    if (ok) ok = ais_ws_send_text(w, s_sub, strlen(s_sub));
+    memset(s_sub, 0, sizeof s_sub);
+    return ok;
 }
 
-/* One connection to the stream, until it ends or the source or the key
- * changes: how long to wait before the next, in seconds. */
-static int stream(net_ais_t *c, int fails)
+#define END_AGAIN (-1)      /* the source or the token changed, or the task was stopped: again at once */
+
+/* One connection to the stream, until it ends or the source or the token
+ * changes: how it ended, AIS_END_* or END_AGAIN, and a refusal's
+ * Retry-After in *retry_after. */
+static int stream(net_ais_t *c, int *retry_after)
 {
     want_t want = { atomic_load(&s_gen) };
     char why[48];
+    *retry_after = 0;
+    if (!net_prov_ais_key(s_key, sizeof s_key)) return END_AGAIN;      /* forgotten meanwhile */
     const int64_t t0 = esp_timer_get_time();
-    ais_ws_t *w = ais_ws_open(STREAM_URL, true, s_ua, still_wanted, &want, why, sizeof why);
+    ais_ws_t *w = ais_ws_open(STREAM_URL, true, s_ua, still_wanted, &want, why, sizeof why, retry_after);
     if (!w) {
-        if (!strcmp(why, "stopped")) return 0;
-        failed(why);
-        return fails < 3 ? 5 : fails < 6 ? 20 : 60;
+        memset(s_key, 0, sizeof s_key);
+        if (!strcmp(why, "stopped")) return END_AGAIN;
+        if (strcmp(why, "HTTP 429")) {
+            failed(why);
+            return AIS_END_OPEN;
+        }
+        ESP_LOGW(TAG, "Open Waters: HTTP 429, too many connects from here or the token's streams all open; "
+                      "Retry-After %d s", *retry_after);
+        failed("over the limit");
+        return AIS_END_LIMIT;
     }
-    ESP_LOGI(TAG, "AISStream: connected in %d ms%s", (int)((esp_timer_get_time() - t0) / 1000),
+    ESP_LOGI(TAG, "Open Waters: connected in %d ms%s", (int)((esp_timer_get_time() - t0) / 1000),
              ais_ws_deflated(w) ? ", compressed" : "");
-    if (!subscribe(w, c)) {
-        ais_ws_close(w);
-        failed("not subscribed");
-        return 20;
-    }
+    int end = AIS_END_LOST;
     int64_t sub_at = esp_timer_get_time(), last_pub = 0, last_ping = 0, said_at = sub_at;
     bool confirmed = false, resub = false;
     uint32_t msgs = 0, bad = 0;
-    int wait_s = 0;
     double lat = c->lat_e6 / 1e6, lon = c->lon_e6 / 1e6;
     float nm = ais_range_nm(c->units, c->range);
+    if (!subscribe(w, c)) {
+        failed("not subscribed");
+        ais_ws_close(w);
+        memset(s_key, 0, sizeof s_key);
+        return AIS_END_EARLY;
+    }
     for (;;) {
         const char *m;
         size_t n;
         const int r = ais_ws_recv(w, 200, &m, &n, why, sizeof why);
         const int64_t now = esp_timer_get_time();
         if (r == AIS_WS_CLOSED || r == AIS_WS_FAILED) {
-            /* Closed before the subscription was confirmed: the key, most
-             * likely -- AISStream closes on one it refuses, saying nothing. */
-            if (!confirmed) {
-                failed("key refused");
-                wait_s = 120;
-            } else {
-                failed(r == AIS_WS_CLOSED ? "closed" : "cut off");
-                wait_s = 5;
-            }
-            ESP_LOGW(TAG, "AISStream: %s after %d s, %u messages", why, (int)((now - t0) / 1000000),
+            /* Open Waters says why it refuses, in a frame before it closes:
+             * closed before the confirmation, silent, is something else. */
+            failed(r == AIS_WS_CLOSED ? "closed" : "cut off");
+            end = confirmed ? AIS_END_LOST : AIS_END_EARLY;
+            ESP_LOGW(TAG, "Open Waters: %s after %d s, %u messages", why, (int)((now - t0) / 1000000),
                      (unsigned)msgs);
             break;
         }
@@ -278,13 +302,17 @@ static int stream(net_ais_t *c, int fails)
             char err[48];
             const int k = ais_stream_parse(m, n, &u, &f, &comp, err, sizeof err);
             if (k == AIS_MSG_CONFIRM) {
+                if (!confirmed) ESP_LOGI(TAG, "Open Waters: subscribed%s", comp ? ", compressed" : "");
                 confirmed = true;
                 heard();
-                ESP_LOGI(TAG, "AISStream: subscribed%s", comp ? ", compressed" : "");
             } else if (k == AIS_MSG_ERROR) {
-                ESP_LOGW(TAG, "AISStream: \"%s\"", err);
-                failed(strstr(err, "Key") || strstr(err, "key") ? "key refused" : "refused");
-                wait_s = 120;
+                ESP_LOGW(TAG, "Open Waters: \"%s\"", err);
+                switch (ais_stream_err(err)) {
+                case AIS_ERR_KEY:  failed("token refused"); end = AIS_END_KEY;     break;
+                case AIS_ERR_BUSY: failed("token in use");  end = AIS_END_BUSY;    break;
+                case AIS_ERR_HELD: failed("held a while");  end = AIS_END_HELD;    break;
+                default:           failed("refused");       end = AIS_END_REFUSED; break;
+                }
                 break;
             } else if (k == AIS_MSG_SHIP) {
                 msgs++;
@@ -296,33 +324,35 @@ static int stream(net_ais_t *c, int fails)
                     if (f & AIS_F_POS) e->pos_us = now;
                 }
             } else if (k == AIS_MSG_BAD && bad++ < 3) {
-                ESP_LOGW(TAG, "AISStream: not a message (%u bytes): %.60s", (unsigned)n, m);
+                ESP_LOGW(TAG, "Open Waters: not a message (%u bytes): %.60s", (unsigned)n, m);
             }
         }
         if (!confirmed && now - sub_at > CONFIRM_S * 1000000LL) {
             failed("not confirmed");
-            wait_s = 20;
+            end = AIS_END_UNCONFIRMED;
             break;
         }
         const int64_t quiet = now - ais_ws_heard_us(w);
         if (quiet > DEAD_S * 1000000LL) {
             failed("no data");
-            wait_s = 5;
+            end = AIS_END_LOST;
             break;
         }
         if (quiet > PING_S * 1000000LL && now - last_ping > PING_S * 1000000LL) {
             last_ping = now;
             ais_ws_ping(w);
         }
-        /* The settings or the dial: a new source or key, a new connection;
-         * a new middle or range, a new box -- not more than once a second. */
+        /* The settings or the dial: a new source or token, a new
+         * connection; a new middle or range, a new box -- not more than
+         * once a second. */
         const unsigned g = atomic_load(&s_gen);
         if (g != want.gen) {
             want.gen = g;
             net_ais_t nc;
             net_prov_ais(&nc);
-            if (nc.source != c->source || strcmp(nc.key, c->key)) {
+            if (nc.source != c->source || nc.key_gen != c->key_gen) {
                 *c = nc;
+                end = END_AGAIN;
                 break;
             }
             const bool moved = nc.lat_e6 != c->lat_e6 || nc.lon_e6 != c->lon_e6;
@@ -339,7 +369,7 @@ static int stream(net_ais_t *c, int fails)
             sub_at = now;
             if (!subscribe(w, c)) {
                 failed("cut off");
-                wait_s = 5;
+                end = AIS_END_LOST;
                 break;
             }
         }
@@ -353,14 +383,15 @@ static int stream(net_ais_t *c, int fails)
             uint64_t wire, plain;
             uint32_t dropped;
             ais_ws_counts(w, &wire, &plain, &dropped);
-            ESP_LOGI(TAG, "AISStream: %u messages, %d ships known, %d within %.0f NM; %llu kB on the wire, "
+            ESP_LOGI(TAG, "Open Waters: %u messages, %d ships known, %d within %.0f NM; %llu kB on the wire, "
                      "%llu kB inflated, %u let go; free internal %u", (unsigned)msgs, s_tab_n, s_hdr.n,
                      (double)nm, (unsigned long long)(wire / 1024), (unsigned long long)(plain / 1024),
                      (unsigned)dropped, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
         }
     }
     ais_ws_close(w);
-    return wait_s;
+    memset(s_key, 0, sizeof s_key);
+    return end;
 }
 
 /* --------------------------------------------------------------- AIS-catcher */
@@ -490,7 +521,13 @@ static void ais_task(void *arg)
 {
     (void)arg;
     bool said_no_pos = false;
-    int fails = 0;
+    /* The stream's waits: the ends in a row, the last, when the last
+     * connect began, the token it had; no connect before next_us; the
+     * settings when that was set. */
+    int fails = 0, last_end = AIS_END_OPEN;
+    int64_t tried_us = 0, next_us = 0;
+    uint32_t tried_gen = 0;
+    unsigned wait_gen = 0;
     for (;;) {
         net_ais_t c;
         net_prov_ais(&c);
@@ -499,7 +536,7 @@ static void ais_task(void *arg)
         if (switched) { s_ever_ok = false; s_why[0] = 0; s_fail_us = 0; }
         s_src = c.source;
         s_no_pos = c.lat_e6 == NET_AIS_NO_POS;
-        s_no_key = c.source == AIS_SRC_AISSTREAM && !c.key[0];
+        s_no_key = c.source == AIS_SRC_OPENWATERS && !c.key;
         portEXIT_CRITICAL(&s_lock);
         if (switched) forget_all();
 
@@ -515,23 +552,51 @@ static void ais_task(void *arg)
             wait_or_poke(2000);
             continue;
         }
-        if (c.source == AIS_SRC_AISSTREAM) {
+        if (c.source == AIS_SRC_OPENWATERS) {
             if (s_http) {                         /* the AIS-catcher's connection, no longer wanted */
                 esp_http_client_cleanup(s_http);
                 s_http = NULL;
             }
-            if (!c.key[0]) {
-                failed("no key");
+            if (!c.key) {
+                failed("no token");
                 forget_all();
                 if (s_hdr.n) publish(s_work, 0, 0);
                 wait_or_poke(2000);
                 continue;
             }
-            const int64_t t0 = esp_timer_get_time();
-            const int wait_s = stream(&c, fails);
-            /* A connection that lasted a while: the waits start over. */
-            fails = esp_timer_get_time() - t0 > 120LL * 1000 * 1000 ? 0 : fails + 1;
-            if (wait_s) wait_or_poke((int64_t)wait_s * 1000);
+            const bool new_token = c.key_gen != tried_gen;
+            int64_t now = esp_timer_get_time();
+            if (now < next_us) {
+                /* New settings cut the wait short -- to AIS_RETRY_MIN_S
+                 * after the last connect -- unless the server set it, or
+                 * it is a refused token's and the token is the same. */
+                const unsigned g = atomic_load(&s_gen);
+                if (g != wait_gen) {
+                    wait_gen = g;
+                    const int64_t soonest = tried_us + AIS_RETRY_MIN_S * 1000000LL;
+                    if (ais_retry_cut(last_end, new_token) && soonest < next_us) next_us = soonest;
+                }
+                if (now < next_us) {
+                    wait_or_poke((next_us - now + 999) / 1000);
+                    continue;
+                }
+            }
+            if (new_token && ais_retry_cut(last_end, true)) fails = 0;
+            tried_gen = c.key_gen;
+            tried_us = now;
+            int retry_after = 0;
+            const int end = stream(&c, &retry_after);
+            now = esp_timer_get_time();
+            next_us = tried_us + AIS_RETRY_MIN_S * 1000000LL;      /* never sooner, whatever ended it */
+            wait_gen = atomic_load(&s_gen);
+            if (end == END_AGAIN) continue;
+            /* A connection that lasted a while: this end the first in a row. */
+            if (now - tried_us > 120LL * 1000 * 1000) fails = 0;
+            const int wait_s = ais_retry_s(end, fails, retry_after);
+            fails++;
+            last_end = end;
+            next_us = now + (int64_t)wait_s * 1000000;
+            if (wait_s > 60) ESP_LOGI(TAG, "Open Waters: asked again in %d min", (wait_s + 59) / 60);
         } else {
             const int64_t t0 = esp_timer_get_time();
             catcher(&c);
@@ -568,7 +633,7 @@ void ais_client_feed(char *out, size_t n, bool *ok)
     const int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&s_lock);
     const bool good = fresh(now) && !s_fail_us;
-    const char *w = s_no_pos ? "no location" : s_no_key ? "no key" : good ? ais_src_name(s_src)
+    const char *w = s_no_pos ? "no location" : s_no_key ? "no token" : good ? ais_src_name(s_src)
                   : s_why[0] ? s_why : "connecting";
     strlcpy(out, good && s_src == AIS_SRC_CATCHER ? "AIS-catcher" : w, n);
     portEXIT_CRITICAL(&s_lock);
@@ -623,7 +688,9 @@ esp_err_t radio_start(const char *host, uint16_t port, const char *user, const c
     if (s_task) return ESP_OK;
     if (!s_snap_mx && !(s_snap_mx = xSemaphoreCreateMutex())) return ESP_ERR_NO_MEM;
     const char *v = esp_app_get_description()->version;
-    snprintf(s_ua, sizeof s_ua, "VFO-Knob-AIS/%s (+github.com/Guru-RF/VFO-Knob)", *v == 'v' ? v + 1 : v);
+    /* Open Waters' form: the app, its version, where it is from -- the
+     * same name in every release. The AIS-catcher is asked with it too. */
+    snprintf(s_ua, sizeof s_ua, "VFO-Knob-AIS/%s (https://github.com/Guru-RF/VFO-Knob)", *v == 'v' ? v + 1 : v);
     const uint8_t *m, *p;
     size_t mn, pn;
     ais_client_tables(&m, &mn, &p, &pn);
@@ -652,7 +719,7 @@ void radio_get_status(radio_status_t *o)
         strlcpy(o->link_why, "NO LOCATION", sizeof o->link_why);
     } else if (s_no_key) {
         o->link = RADIO_LINK_DOWN;
-        strlcpy(o->link_why, "NO API KEY", sizeof o->link_why);
+        strlcpy(o->link_why, "NO TOKEN", sizeof o->link_why);
     } else if (fresh(now)) {
         o->link = RADIO_LINK_READY;
     } else if (!s_ever_ok && !(s_fail_us && now - s_fail_us > GIVE_UP_US)) {

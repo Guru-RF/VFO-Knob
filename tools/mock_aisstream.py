@@ -1,19 +1,38 @@
 #!/usr/bin/env python3
-"""A stand-in for AISStream.io's stream, for the AIS Radar firmware's tests.
+"""A stand-in for Open Waters' stream, for the AIS Radar firmware's tests.
 
     python3 -I tools/mock_aisstream.py [--port 8765] [--key test-key]
-        [--no-deflate] [--keep-context] [--fragment] [--ping S] [--ships N]
+        [--no-deflate] [--keep-context] [--fragment] [--text] [--ping S]
+        [--ships N] [--sart] [--refuse busy|held|box|malformed]
+        [--limit-after N] [--retry-after S] [--retry-after-pad] [--quiet]
+        [--silent]
 
 A WebSocket server in the clear (ws://127.0.0.1:PORT/v0/stream) that does
-what the real one does, as its documentation says it: the subscription
-expected within 3 s of the upgrade, {"APIKey", "BoundingBoxes", ...}; a key
-not the one given answered {"error": ...} and the connection closed; else a
-SubscriptionConfirmation, then the made-up ships round the box's middle,
-their positions every second and their static data now and then, each a
-binary frame of JSON -- compressed (permessage-deflate) when the client
-offers it, each message alone unless --keep-context. A subscription sent
-again replaces the box. --fragment splits messages into frames;
---ping sends a ping every S seconds. Only the standard library.
+what wss://ais.openwaters.io/v0/stream does, as its documentation says it
+(https://openwaters.io/api/ais/): aisstream.io's wire format, the
+subscription expected within 3 s of the upgrade, its keys in any case,
+APIKey and BoundingBoxes required, each box two [lat, lon] corners, the
+message types aisstream.io's, the area at most 400 square degrees (a
+personal token's); a token not the one given answered {"error": "Api Key
+Is Not Valid"}, any error frame the stream's last, the connection then
+closed 1008. Else a SubscriptionConfirmation -- for every subscription
+sent, again ones too, which replace the box -- then the made-up ships round
+the box's middle, their positions every second and their static data now
+and then, each a binary frame of JSON (--text: text frames) -- compressed
+(permessage-deflate) when the client offers it, each message alone unless
+--keep-context.
+
+--refuse answers the subscription with one of the other errors: the
+token's streams all open (busy), a client held for asking past its limits
+(held), a box the token may not have (box), a subscription not understood
+(malformed). --limit-after N refuses every upgrade after the first N with
+HTTP 429 and --retry-after's Retry-After (--retry-after-pad: blanks
+after its number, as HTTP allows a field's value). --quiet: no ships, pings
+answered, as a sea with none in it; --silent: nothing at all after the
+confirmation, pings unanswered either, as a connection gone. --fragment
+splits messages into frames; --ping sends a ping every S seconds. Each
+connect, its User-Agent and each subscription said on stdout -- never the
+token. Only the standard library.
 """
 import argparse
 import base64
@@ -31,6 +50,25 @@ import zlib
 sys.dont_write_bytecode = True
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+# aisstream.io's message type names, the ones FilterMessageTypes may name.
+TYPE_NAMES = {
+    "PositionReport", "UnknownMessage", "AddressedSafetyMessage", "AddressedBinaryMessage",
+    "AidsToNavigationReport", "AssignedModeCommand", "BaseStationReport", "BinaryAcknowledge",
+    "BinaryBroadcastMessage", "ChannelManagement", "CoordinatedUTCInquiry", "DataLinkManagementMessage",
+    "DataLinkManagementMessageData", "ExtendedClassBPositionReport", "GroupAssignmentCommand",
+    "GnssBroadcastBinaryMessage", "Interrogation", "LongRangeAisBroadcastMessage", "MultiSlotBinaryMessage",
+    "SafetyBroadcastMessage", "ShipStaticData", "SingleSlotBinaryMessage", "StandardClassBPositionReport",
+    "StandardSearchAndRescueAircraftReport", "StaticDataReport",
+}
+ERRORS = {
+    "key": "Api Key Is Not Valid",
+    "malformed": "Subscription Object Is Malformed",
+    "box": "Bounding Box Not Allowed For This Key",
+    "busy": "concurrent connections per user exceeded",
+    "held": "held: 4m59s left, for asking past the connect limit; wait for Retry-After",
+}
+AREA_MAX = 400                          # square degrees, a personal token's
+CONNECTS = [0]                          # upgrades asked, refused ones too
 NAMES = ["NORDIC STAR", "SEA SPRITE", "NOORDZEE", "WESTERLING", "MORGENSTER", "CAPE ORANGE",
          "BALTIC WAVE", "PRINS FILIP", "ZEEAREND", "LADY GRACE", "OOSTERSCHELDE", "MARE NOSTRUM"]
 TYPES = [70, 80, 60, 30, 52, 37, 36, 71, 81, 50, 31, 40]
@@ -83,14 +121,21 @@ class Conn:
 
     def message(self, obj):
         data = json.dumps(obj, separators=(",", ":")).encode()
+        op = 1 if self.a.text else 2
         if self.deflate:
             if not self.a.keep_context or self.z is None:
                 self.z = zlib.compressobj(9, zlib.DEFLATED, -15)
             z = self.z.compress(data) + self.z.flush(zlib.Z_SYNC_FLUSH)
             assert z.endswith(b"\x00\x00\xff\xff")
-            self.send(2, z[:-4], rsv1=True)
+            self.send(op, z[:-4], rsv1=True)
         else:
-            self.send(2, data)
+            self.send(op, data)
+
+    def refuse(self, what):
+        """An error frame, the stream's last, and the close Open Waters sends after it."""
+        self.message({"error": ERRORS[what]})
+        self.send(8, struct.pack(">H", 1008))
+        print(f"mock: refused ({what}): {ERRORS[what]}", flush=True)
 
 
 def handshake(c, args):
@@ -102,9 +147,19 @@ def handshake(c, args):
         req += k
     lines = req.decode("latin-1").split("\r\n")
     hdr = {l.split(":", 1)[0].strip().lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+    CONNECTS[0] += 1
+    print(f"mock: connect {CONNECTS[0]}, user-agent {hdr.get('user-agent', '')!r}", flush=True)
     if not lines[0].startswith("GET /v0/stream"):
         c.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
         raise ConnectionError("not the stream")
+    if args.limit_after >= 0 and CONNECTS[0] > args.limit_after:
+        pad = " \t" if args.retry_after_pad else ""
+        ra = f"Retry-After: {args.retry_after}{pad}\r\n" if args.retry_after else ""
+        body = b'{"error":"too many stream connects a minute from this address"}'
+        c.sendall(f"HTTP/1.1 429 Too Many Requests\r\n{ra}Content-Type: application/json\r\n"
+                  f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+        print(f"mock: HTTP 429, Retry-After {args.retry_after}", flush=True)
+        raise ConnectionError("over the limit")
     acc = base64.b64encode(hashlib.sha1(hdr["sec-websocket-key"].encode() + GUID).digest()).decode()
     ext = hdr.get("sec-websocket-extensions", "")
     deflate = "permessage-deflate" in ext and not args.no_deflate
@@ -147,6 +202,32 @@ def ship_msgs(i, lat, lon, t):
     return pos, static
 
 
+def check_sub(p, args):
+    """What is wrong with a subscription, as Open Waters' /v0 says it, or None; and its box."""
+    try:
+        sub = {k.lower(): v for k, v in json.loads(p).items()}
+    except (ValueError, AttributeError):
+        return "malformed", None
+    boxes, types = sub.get("boundingboxes"), sub.get("filtermessagetypes", [])
+    if not isinstance(sub.get("apikey"), str) or not isinstance(boxes, list) or not boxes:
+        return "malformed", None
+    try:
+        area = 0.0
+        for (a1, o1), (a2, o2) in boxes:
+            if not (-90 <= a1 <= 90 and -90 <= a2 <= 90 and -180 <= o1 <= 180 and -180 <= o2 <= 180):
+                return "malformed", None
+            area += abs(a2 - a1) * abs(o2 - o1)
+    except (TypeError, ValueError):
+        return "malformed", None
+    if not isinstance(types, list) or any(t not in TYPE_NAMES for t in types):
+        return "malformed", None
+    if sub["apikey"] != args.key:
+        return "key", None
+    if area > AREA_MAX:
+        return "box", None
+    return None, (boxes[0], area, len(types))
+
+
 def serve(c, addr, args):
     c.settimeout(None)
     try:
@@ -154,28 +235,33 @@ def serve(c, addr, args):
         conn.deflate = handshake(c, args)
         c.settimeout(3)
         op, fin, rsv1, p = read_frame(c)
-        sub = json.loads(p)
-        if sub.get("APIKey") != args.key:
-            conn.message({"error": "Api Key Is Not Valid"})
-            conn.send(8, struct.pack(">H", 1008))
-            print("mock: a wrong key, closed", flush=True)
+        bad, got = check_sub(p, args)
+        if bad or args.refuse:
+            conn.refuse(bad or args.refuse)
             return
-        conn.box = sub["BoundingBoxes"][0]
-        print(f"mock: subscribed, box {conn.box}, types {len(sub.get('FilterMessageTypes', []))}", flush=True)
+        conn.box = got[0]
+        print(f"mock: subscribed, box {conn.box}, {got[1]:.2f} square degrees, types {got[2]}", flush=True)
         conn.message({"MessageType": "SubscriptionConfirmation", "Message": {"CompressionEnabled": conn.deflate}})
+        if args.silent:
+            while True:                     # a connection gone: nothing heard, nothing answered
+                try:
+                    if read_frame(c)[0] == 8:
+                        return
+                except socket.timeout:
+                    pass
         c.settimeout(0.2)
         t, last_ping, sent = 0, time.time(), 0
         while True:
             (a1, o1), (a2, o2) = conn.box
             lat, lon = (a1 + a2) / 2, (o1 + o2) / 2
-            for i in range(args.ships):
+            for i in range(0 if args.quiet else args.ships):
                 pos, static = ship_msgs(i, lat, lon, t)
                 conn.message(pos)
                 sent += 1
                 if t % 5 == i % 5:
                     conn.message(static)
                     sent += 1
-            if args.sart and t == 2:
+            if args.sart and t == 2 and not args.quiet:
                 conn.message({"MessageType": "PositionReport", "MetaData": {"MMSI": 970123456, "ShipName": "SART"},
                               "Message": {"PositionReport": {"Latitude": lat + 0.01, "Longitude": lon - 0.02,
                                                              "NavigationalStatus": 14, "Sog": 0, "Cog": 360,
@@ -195,9 +281,14 @@ def serve(c, addr, args):
                 if op == 9:
                     conn.send(10, p)
                 elif op == 1:
-                    sub = json.loads(p)
-                    conn.box = sub["BoundingBoxes"][0]
+                    bad, got = check_sub(p, args)
+                    if bad:
+                        conn.refuse(bad)
+                        return
+                    conn.box = got[0]
                     print(f"mock: subscribed again, box {conn.box}", flush=True)
+                    conn.message({"MessageType": "SubscriptionConfirmation",
+                                  "Message": {"CompressionEnabled": conn.deflate}})
             t += 1
     except (ConnectionError, OSError, ValueError) as e:
         print(f"mock: {addr[0]}: {e}", flush=True)
@@ -215,6 +306,13 @@ def main():
     ap.add_argument("--ping", type=float, default=0)
     ap.add_argument("--ships", type=int, default=8)
     ap.add_argument("--sart", action="store_true")
+    ap.add_argument("--text", action="store_true")
+    ap.add_argument("--refuse", choices=["busy", "held", "box", "malformed"])
+    ap.add_argument("--limit-after", type=int, default=-1)
+    ap.add_argument("--retry-after", type=int, default=0)
+    ap.add_argument("--retry-after-pad", action="store_true")
+    ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--silent", action="store_true")
     args = ap.parse_args()
     s = socket.socket()
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

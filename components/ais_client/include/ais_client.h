@@ -1,6 +1,6 @@
 /* The AIS Radar firmware's client (VFO_RADIO=ais): no radio, but the ships
- * round the radar's middle -- from AISStream.io's stream, over a WebSocket
- * kept open (ais_ws.h), with the owner's own key; or from an AIS-catcher of
+ * round the radar's middle -- from Open Waters' stream, over a WebSocket
+ * kept open (ais_ws.h), with the owner's own token; or from an AIS-catcher of
  * their own, its ship list asked every few seconds. Its own task, on core 0
  * beside WiFi as ADS-B Radar's; the ships kept by MMSI, each message laid
  * over what was known (components/vfo_core ais.c), and the nearest handed
@@ -32,8 +32,8 @@ bool ais_client_take(ais_ship_t *out, int cap, ais_snap_t *snap, uint32_t gen);
 void ais_client_poke(void);
 
 /* The source's state in a few words, for the face's foot: its name while
- * ships come ("AISStream"), else what is wrong ("no key", "key refused",
- * "no answer"). */
+ * ships come ("Open Waters"), else what is wrong ("no token", "token
+ * refused", "no answer"). */
 void ais_client_feed(char *out, size_t n, bool *ok);
 
 /* For the page: messages a minute, the last minute's; ships known. */

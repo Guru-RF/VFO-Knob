@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "json_scan.h"
 
@@ -90,7 +91,7 @@ static void dims(ais_ship_t *u, double a, double b, double c, double d)
     u->beam_m = (uint16_t)fmin(127, lround(w));
 }
 
-/* --- AISStream.io ------------------------------------------------------------------ */
+/* --- Open Waters' stream, in aisstream.io's wire format ------------------------------ */
 
 enum { T_NONE, T_POS_A, T_POS_B, T_POS_BX, T_STATIC, T_STATIC_B, T_ATON, T_BASE, T_SAR };
 
@@ -415,18 +416,20 @@ void ais_box(double lat, double lon, float nm, double *lat1, double *lon1, doubl
     if (*lon2 > 180) *lon2 = 180;
 }
 
+bool ais_key_ok(const char *key)
+{
+    if (!key || !*key) return false;
+    size_t n = 0;
+    for (const char *p = key; *p; p++, n++) {
+        const unsigned char c = (unsigned char)*p;
+        if (c < 0x21 || c > 0x7E || c == '"' || c == '\\' || n >= AIS_KEY_MAX) return false;
+    }
+    return true;
+}
+
 bool ais_stream_sub(const char *key, double lat, double lon, float nm, char *out, size_t n)
 {
-    if (!key || !*key || !out || !n) return false;
-    char k[80];
-    size_t j = 0;
-    for (const char *p = key; *p; p++) {
-        const unsigned char c = (unsigned char)*p;
-        if (c < 0x20 || c == '"' || c == '\\' || c >= 0x7F) return false;   /* no key has them */
-        if (j + 1 >= sizeof k) return false;
-        k[j++] = (char)c;
-    }
-    k[j] = 0;
+    if (!ais_key_ok(key) || !out || !n) return false;
     double a1, o1, a2, o2;
     ais_box(lat, lon, nm, &a1, &o1, &a2, &o2);
     const int w = snprintf(out, n,
@@ -434,8 +437,88 @@ bool ais_stream_sub(const char *key, double lat, double lon, float nm, char *out
         "\"FilterMessageTypes\":[\"PositionReport\",\"StandardClassBPositionReport\","
         "\"ExtendedClassBPositionReport\",\"ShipStaticData\",\"StaticDataReport\","
         "\"AidsToNavigationReport\",\"BaseStationReport\",\"StandardSearchAndRescueAircraftReport\"]}",
-        k, a1, o1, a2, o2);
+        key, a1, o1, a2, o2);
     return w > 0 && (size_t)w < n;
+}
+
+int ais_stream_err(const char *err)
+{
+    if (!err) return AIS_ERR_OTHER;
+    if (!strncasecmp(err, "Api Key", 7)) return AIS_ERR_KEY;
+    if (!strncasecmp(err, "concurrent connections", 22)) return AIS_ERR_BUSY;
+    if (!strncasecmp(err, "held:", 5)) return AIS_ERR_HELD;
+    return AIS_ERR_OTHER;
+}
+
+/* Each end's waits in a row: the first ones, those from the `at`th on,
+ * those from the `at2`th on. */
+static const struct { uint16_t s0, s1, s2; uint8_t at, at2; } WAITS[AIS_ENDS] = {
+    [AIS_END_OPEN]        = { 5, 20, 60, 3, 6 },
+    [AIS_END_LIMIT]       = { 120, 600, 1800, 2, 4 },
+    [AIS_END_KEY]         = { 120, 600, 1800, 2, 4 },
+    [AIS_END_BUSY]        = { 120, 600, 1800, 2, 4 },
+    [AIS_END_HELD]        = { 300, 1800, 3600, 2, 4 },
+    [AIS_END_REFUSED]     = { 600, 1800, 1800, 2, 2 },
+    [AIS_END_EARLY]       = { 20, 60, 300, 3, 6 },
+    [AIS_END_UNCONFIRMED] = { 20, 60, 300, 3, 6 },
+    [AIS_END_LOST]        = { 5, 20, 60, 3, 6 },
+};
+
+int ais_retry_s(int end, int fails, int retry_after)
+{
+    int s = 60;
+    if (end >= 0 && end < AIS_ENDS) {
+        const int f = fails < 0 ? 0 : fails;
+        s = f < WAITS[end].at ? WAITS[end].s0 : f < WAITS[end].at2 ? WAITS[end].s1 : WAITS[end].s2;
+    }
+    if (retry_after > 0) {
+        const long ra = retry_after >= 86400 ? 86400 : (long)retry_after + 1;
+        if (ra > s) s = (int)ra;
+    }
+    return s < AIS_RETRY_MIN_S ? AIS_RETRY_MIN_S : s > 86400 ? 86400 : s;
+}
+
+bool ais_retry_cut(int end, bool new_token)
+{
+    if (end == AIS_END_LIMIT || end == AIS_END_HELD) return false;
+    if (end == AIS_END_KEY || end == AIS_END_BUSY) return new_token;
+    return true;
+}
+
+static int hex_digit(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                                                                   : -1;
+}
+
+int ais_form_field(const char *body, const char *name, char *out, size_t n)
+{
+    if (!body || !name || !*name || !out || !n) return 0;
+    const size_t nl = strlen(name);
+    for (const char *p = body; *p;) {
+        const char *end = strchr(p, '&');
+        if (!end) end = p + strlen(p);
+        if ((size_t)(end - p) >= nl && !strncmp(p, name, nl) && (p + nl == end || p[nl] == '=')) {
+            size_t o = 0;
+            for (const char *v = p + nl + (p + nl < end); v < end; v++) {
+                int c = (unsigned char)*v;
+                if (c == '+') {
+                    c = ' ';
+                } else if (c == '%') {
+                    const int h = v + 2 < end ? hex_digit(v[1]) : -1, l = v + 2 < end ? hex_digit(v[2]) : -1;
+                    if (h < 0 || l < 0) return -1;
+                    c = h << 4 | l;
+                    v += 2;
+                }
+                if (!c || o + 1 >= n) return -1;
+                out[o++] = (char)c;
+            }
+            out[o] = 0;
+            return 1;
+        }
+        p = *end ? end + 1 : end;
+    }
+    return 0;
 }
 
 /* --- AIS-catcher -------------------------------------------------------------------- */
@@ -568,7 +651,7 @@ bool ais_src_ok(long s) { return s >= 0 && s < AIS_SRCS; }
 
 const char *ais_src_name(uint8_t src)
 {
-    return src == AIS_SRC_CATCHER ? "your AIS-catcher" : "AISStream";
+    return src == AIS_SRC_CATCHER ? "your AIS-catcher" : "Open Waters";
 }
 
 /* --- kinds --------------------------------------------------------------------------- */

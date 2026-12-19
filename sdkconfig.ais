@@ -1,5 +1,5 @@
 # The AIS Radar firmware: a radar of the ships round the knob, from
-# AISStream.io's stream or an AIS-catcher of one's own (VFO_RADIO=ais).
+# Open Waters' stream or an AIS-catcher of one's own (VFO_RADIO=ais).
 #
 # WiFi only, without the USB networking of sdkconfig.usbnet: the stream is on
 # the internet, and the USB link has no route there. Leaving TinyUSB out also

@@ -1,4 +1,4 @@
-/* A WebSocket client for AISStream.io's stream. See ais_ws.h.
+/* A WebSocket client for Open Waters' stream. See ais_ws.h.
  *
  * permessage-deflate (RFC 7692) is offered with neither side's context taken
  * over, so that each compressed message inflates alone; a server that keeps
@@ -319,9 +319,10 @@ static bool has_ci(const char *s, const char *word)
     return false;
 }
 
-/* The upgrade asked, and its answer's headers read to the blank line. */
+/* The upgrade asked, and its answer's headers read to the blank line: a
+ * refusal's Retry-After, in seconds, into *retry_after. */
 static bool upgrade(ais_ws_t *w, const char *host, uint16_t port, bool tls, const char *path, bool deflate,
-                    const char *ua, char *why, size_t wn)
+                    const char *ua, char *why, size_t wn, int *retry_after)
 {
     uint8_t k[16];
     char k64[25], hh[96], req[640];
@@ -374,6 +375,17 @@ static bool upgrade(ais_ws_t *w, const char *host, uint16_t port, bool tls, cons
             w->deflate = true;
             w->keeps = !has_ci(line + 25, "server_no_context_takeover");
         }
+        /* Seconds only, blanks either side: a date in its place says
+         * nothing here. */
+        if (!strncasecmp(line, "retry-after:", 12)) {
+            const char *v = line + 12;
+            while (*v == ' ' || *v == '\t') v++;
+            char *end;
+            const long ra = strtol(v, &end, 10);
+            const bool digits = end != v;
+            while (*end == ' ' || *end == '\t') end++;
+            if (digits && !*end && ra > 0) *retry_after = ra > 86400 ? 86400 : (int)ra;
+        }
     }
     snprintf(why, wn, "no upgrade");
     return false;
@@ -396,8 +408,11 @@ static bool inflater(ais_ws_t *w)
 }
 
 ais_ws_t *ais_ws_open(const char *url, bool deflate, const char *ua, bool (*go_on)(void *), void *ctx,
-                      char *why, size_t wn)
+                      char *why, size_t wn, int *retry_after)
 {
+    int ra_none;
+    if (!retry_after) retry_after = &ra_none;
+    *retry_after = 0;
     bool tls;
     char host[64], path[128];
     uint16_t port;
@@ -423,7 +438,7 @@ ais_ws_t *ais_ws_open(const char *url, bool deflate, const char *ua, bool (*go_o
     }
     w->fd = tcp_open(host, port, w, why, wn);
     if (w->fd < 0 || (tls && !tls_open(w, host, port, why, wn)) ||
-        !upgrade(w, host, port, tls, path, deflate, ua, why, wn)) {
+        !upgrade(w, host, port, tls, path, deflate, ua, why, wn, retry_after)) {
         ais_ws_close(w);
         return NULL;
     }
