@@ -27,6 +27,9 @@ input,select{width:100%;padding:8px 10px;background:#11131799;color:var(--fg);
 input:focus,select:focus{outline:none;border-color:var(--accent)}
 option{background:var(--panel)}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+/* .grid's display would lay these two out whatever their hidden says: the
+   network Icom's alone, and hidden until the knob says it is that. */
+#satrow[hidden],#chsteprow[hidden]{display:none}
 button{margin-top:14px;padding:9px 16px;border:0;border-radius:6px;
        background:var(--accent);color:#1a1205;font:inherit;font-weight:600;cursor:pointer}
 button.ghost{background:transparent;color:var(--dim);border:1px solid var(--line)}
@@ -1089,14 +1092,14 @@ body.pwforce .wrap>:not(.pwkeep){display:none!important}
   <p class="note" id="volnote" hidden>The volume takes effect immediately. A receiver's
      firmware has no microphone to set<span class="tconly">, nor has TailChaser's: the
      knob listens to the repeaters and keys none</span>.</p>
-  <div class="grid" id="chsteprow">
+  <div class="grid" id="chsteprow" hidden>
     <div><label for="chstep">FM and AM from 27 MHz: the step</label>
          <select id="chstep"><option value="0">Off: the digit's decade, as in SSB</option>
            <option value="5000">5 kHz</option><option value="6250">6.25 kHz</option>
            <option value="12500">12.5 kHz</option><option value="25000">25 kHz</option>
            <option value="50000">50 kHz</option></select></div>
   </div>
-  <p class="note" id="chstepnote">A channel's step, in FM and AM (not DV or WFM) from 27 MHz up: CB,
+  <p class="note" id="chstepnote" hidden>A channel's step, in FM and AM (not DV or WFM) from 27 MHz up: CB,
      10 m, 6 m, 4 m, 2 m, 70 cm and the bands above &mdash; 12.5 kHz in Europe on 2 m and 70 cm.
      There the knob takes this step and lands on its channels: 145.525, 145.5375, 145.550.
      The knob chooses it too: in FM or AM, a tap on the step's name. There a tap on a digit tunes

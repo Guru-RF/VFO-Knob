@@ -700,6 +700,35 @@ if(KIWI_TLS)
     target_link_libraries(flex_web_host PRIVATE kiwi_proto vfo_core ${KIWI_TLS_LIBS} Threads::Threads)
     target_compile_options(flex_web_host PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
                            -Wno-format-truncation)
+    # ...and three firmwares' with no endpoints of their own here, for the
+    # settings a page shows on one and not on another (cfg_web.py): the
+    # IC-9700's uplink in satellite mode and FM and AM's channel step, the
+    # network Icom's alone. webcfg as svxconnect, as icom and as icombt
+    # compile it -- icombt with VFO_RADIO_ICOM and VFO_BT_RADIO, as the
+    # firmware's CMakeLists.txt has it -- and no radio (cfg_web_host.c).
+    foreach(_r svx icom icombt)
+        add_executable(${_r}_web_host
+            src/cfg_web_host.c
+            src/web_stubs.c
+            shim/shim.c
+            shim/shim_httpd.c
+            ${_pages}
+            ${CMP}/webcfg/webcfg.c
+            ${CMP}/radio/radio_found.c
+            ${KIWI_TLS_SRCS})
+        target_include_directories(${_r}_web_host PRIVATE shim ${KIWI}
+                                   ${CMP}/net_prov/include ${CMP}/radio/include ${CMP}/webcfg/include
+                                   ${CMP}/ota/include ${CMP}/bt_link/include ${CMP}/ui/include
+                                   ${CMP}/usb_net/include ${CMP}/audio/include ${CMP}/board/include
+                                   ${CMP}/netlog/include ${CMP}/wallclock/include)
+        target_link_libraries(${_r}_web_host PRIVATE kiwi_proto vfo_core ${KIWI_TLS_LIBS} Threads::Threads)
+        target_compile_options(${_r}_web_host PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
+                               -Wno-format-truncation)
+    endforeach()
+    target_compile_definitions(svx_web_host PRIVATE _GNU_SOURCE KIWI_RTC_SHIM VFO_RADIO_SVXCONNECT=1)
+    target_compile_definitions(icom_web_host PRIVATE _GNU_SOURCE KIWI_RTC_SHIM VFO_RADIO_ICOM=1)
+    target_compile_definitions(icombt_web_host PRIVATE _GNU_SOURCE KIWI_RTC_SHIM VFO_RADIO_ICOMBT=1
+                               VFO_RADIO_ICOM=1 VFO_BT_RADIO=1)
 endif()
 
 find_package(Python3 COMPONENTS Interpreter)
@@ -809,6 +838,18 @@ if(Python3_FOUND)
     # them refuses; the page's option, offered for a KST_ headset alone,
     # ticked and unticked -- with web_stubs.c's second chip standing in
     # (VFO_STUB_BT_NAME). Without a Chromium, the endpoint alone.
+    # ...and the two settings that are the network Icom's alone (GitHub #18,
+    # #34): no row for either on SVXConnect's page or the Bluetooth Icom's,
+    # as a browser lays it out -- before the knob's settings arrive, after,
+    # and read again -- and none in their API; on the network Icom's, both
+    # shown, chosen, saved and read back.
+    if(TARGET svx_web_host)
+        add_test(NAME cfg_web
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/cfg_web.py
+                         --svx $<TARGET_FILE:svx_web_host> --icom $<TARGET_FILE:icom_web_host>
+                         --icombt $<TARGET_FILE:icombt_web_host>)
+        set_tests_properties(cfg_web PROPERTIES TIMEOUT 300 LABELS mock)
+    endif()
     if(TARGET flex_web_host AND TARGET owrx_web_host)
         add_test(NAME bt_web
                  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/bt_web.py
