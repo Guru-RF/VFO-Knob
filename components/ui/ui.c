@@ -83,9 +83,8 @@ LV_FONT_DECLARE(font_hack_46);
 #define SYM_MIC_OFF "\xEF\x84\xB1"                  /* U+F131, struck through */
 
 /* SVXConnect's look -- its palette, its level arc, the reflector's face --
- * for the svxconnect firmware, and the telephone and TailChaser that wear
- * it. */
-#define SVX_LOOK (VFO_RADIO_SVXCONNECT || VFO_RADIO_PHONE || VFO_RADIO_TAILCHASER)
+ * for the svxconnect firmware, and the telephone that wears it. */
+#define SVX_LOOK (VFO_RADIO_SVXCONNECT || VFO_RADIO_PHONE)
 
 /* The knob's lock: LOCK on the address card. Then the glass and the dial do
  * nothing, and nothing keys -- on the air the slab still unkeys -- with a
@@ -296,12 +295,12 @@ LV_FONT_DECLARE(font_svx_icons_24);
 #define C_GREEN     lv_color_hex(0x22FF2F)   /* its meter's green          */
 #define PWR_HEX     0x22FF2F
 #define SDR_HEX     0x5CA8FF                 /* its links' blue            */
-#elif SVX_LOOK || VFO_RADIO_SETUP || VFO_RADIO_EPIBEAM || VFO_RADIO_ADSB || VFO_RADIO_AIS || VFO_RADIO_TCTAG
+#elif SVX_LOOK || VFO_RADIO_SETUP || VFO_RADIO_EPIBEAM || VFO_RADIO_ADSB || VFO_RADIO_AIS
 /* --- SvxConnect palette -----------------------------------------------------
  * svxconnect.app's ink and gold, with the status colours the SvxConnect
  * clients use: green connected, amber (re)connecting, red transmitting.
- * The setup firmware, EpiBeam, ADS-B Radar and TailChaser Tag wear it too: the same ink and gold are the RF.Guru
- * site's, and its own WiFi page's (webcfg/www/portal.html). */
+ * The setup firmware, EpiBeam and the two radars wear it too: the same ink and
+ * gold are the RF.Guru site's, and its own WiFi page's (webcfg/www/portal.html). */
 #define C_BG        lv_color_hex(0x08090C)   /* ink-950                 */
 #define C_BG1       lv_color_hex(0x13161D)   /* ink-800: the PTT slab   */
 #define C_BG_TX     lv_color_hex(0x2A0C0C)   /* a red tint on the air   */
@@ -380,20 +379,6 @@ LV_FONT_DECLARE(font_svx_icons_24);
 #else
 #define PHONE_FACE 0
 #endif
-/* The tailchaser firmware's: SVXConnect's face on a TailChaser repeater --
- * its callsign where the talkgroup's name is, its output and shift under it,
- * the talkgroup its link is on. Where the lock and the mute are, RX and TX:
- * the receiver's and the transmitter's blocks, green open, red blocked, a
- * set from the menu held on the slab (tailchaser_client.c). The slab is the
- * repeater's transmitter. The arc is the receiver's S-meter, on the radios'
- * scale (S9 at 0.6) in SvxConnect's colours; the thin line outside it the
- * voice the repeater transmits, as the knob plays it. On the link's row,
- * the knob's volume and a speaker that mutes every repeater; no microphone. */
-#if VFO_RADIO_TAILCHASER
-#define TC_FACE 1
-#else
-#define TC_FACE 0
-#endif
 /* The epibeam firmware's: a compass for an array's beam, over a face it
  * leaves unseen (see "EpiBeam" below). */
 #if VFO_RADIO_EPIBEAM
@@ -436,13 +421,6 @@ LV_FONT_DECLARE(font_svx_icons_24);
 #define WIFITEST_FACE 1
 #else
 #define WIFITEST_FACE 0
-#endif
-/* The TailChaser Tag firmware's: who was heard, over a face it leaves unseen
- * too (see "TailChaser Tag" below). */
-#if VFO_RADIO_TCTAG
-#define TAG_FACE 1
-#else
-#define TAG_FACE 0
 #endif
 /* A radio's readouts the reflector face has no use for. */
 #define RADIO_ONLY __attribute__((unused))
@@ -642,23 +620,8 @@ static bool          s_ask_restarts;     /* a yes restarts first: see ui.h */
 static volatile uint32_t s_turned_at;    /* when a turn said that yes */
 #define TURN_SPENT_MS 2000   /* ...and the turns after it tune nothing either */
 static lv_obj_t *s_dbm, *s_rit, *s_vol, *s_mic, *s_warn;
-#if VFO_HAS_SDR || TC_FACE
-static lv_obj_t *s_sdr_arc;          /* TailChaser's: the voice it transmits */
-#endif
-#if TC_FACE
-static lv_obj_t *s_tc_spk;           /* the speaker: every repeater muted, or not */
-static bool      s_spk_want;         /* what a tap asked, shown till the status has it */
-static uint32_t  s_spk_tapped;
-#define SPK_SHOW_MS 1500
-static void set_text(lv_obj_t *o, const char *s);
-static void set_text_color(lv_obj_t *o, lv_color_t c);
-/* The voice line's scale: -60 to 0 dBFS, as SVXConnect's arc. */
-static float voice_frac(float db)
-{
-    if (db < -60.0f) db = -60.0f;
-    if (db > 0.0f)   db = 0.0f;
-    return (db + 60.0f) / 60.0f;
-}
+#if VFO_HAS_SDR
+static lv_obj_t *s_sdr_arc;
 #endif
 static lv_obj_t *s_agc_cap, *s_agc_val, *s_gain_cap, *s_gain_val;
 /* A receiver's slab: the nearest spot or voice, what and where it is, and
@@ -794,7 +757,7 @@ static peak_led_t s_swr_led, s_pwr_led, s_mic_led;
 #if !NAMED_RX
 static peak_led_t s_sig_led;         /* the S-meter's */
 #endif
-#if VFO_HAS_SDR || TC_FACE
+#if VFO_HAS_SDR
 static peak_led_t s_sdr_led;         /* the web SDR's, on its thin line */
 #endif
 
@@ -1035,17 +998,6 @@ static const struct { float from, to; uint32_t rgb; } RXZONES[RX_ZONES] = {
     {  -73.0f,  -53.0f, 0x00FF00 },   /* S9 to +20  */
     {  -53.0f,  -33.0f, 0x00FF00 },   /* +20 to +40 */
     {  -33.0f,  -13.0f, 0x00FF00 },   /* +40 to +60 */
-#elif TC_FACE
-    /* TailChaser's receiver: an S-meter, the radios' scale, in SvxConnect's
-     * meter colours -- green to S9, yellow over it, red past +40. */
-    { -127.0f, -121.0f, 0x1B5E2E },   /* S0 to S1   */
-    { -121.0f, -109.0f, 0x237A3B },   /* S1 to S3   */
-    { -109.0f,  -97.0f, 0x2EA043 },   /* S3 to S5   */
-    {  -97.0f,  -85.0f, 0x35B35A },   /* S5 to S7   */
-    {  -85.0f,  -73.0f, 0x9DBD3B },   /* S7 to S9   */
-    {  -73.0f,  -53.0f, 0xD8C43A },   /* S9 to +20  */
-    {  -53.0f,  -33.0f, 0xE08C33 },   /* +20 to +40 */
-    {  -33.0f,  -13.0f, 0xD13B3B },   /* +40 to +60 */
 #elif SVX_LOOK
     /* Not an S-meter: the audio level, -60 to 0 dBFS, in SvxConnect's meter
      * colours -- green, then yellow from -12 dB, red in the last 3. */
@@ -1071,7 +1023,7 @@ static const struct { float from, to; uint32_t rgb; } RXZONES[RX_ZONES] = {
 
 /* Every boundary gets a notch, which means every printed tick gets one -- the
  * ends excepted, since they are the ends. */
-#if SVX_LOOK && !TC_FACE
+#if SVX_LOOK
 static const float RXNOTCH[] = { -48.0f, -36.0f, -24.0f, -18.0f, -12.0f,
                                   -6.0f, -3.0f };
 #elif OWRX_FACE
@@ -1164,8 +1116,7 @@ static uint32_t s_menu_tapped;
 
 const char *ui_act_name(uint8_t action)
 {
-    static const char *NAME[] = { "", "TUNE", "ATU", "MEM", "NB", "WNB", "NR", "ANF", "APF",
-                                  "BLOCK RX", "BLOCK TX" };
+    static const char *NAME[] = { "", "TUNE", "ATU", "MEM", "NB", "WNB", "NR", "ANF", "APF" };
     return action < sizeof NAME / sizeof NAME[0] ? NAME[action] : "";
 }
 
@@ -1182,16 +1133,12 @@ static uint8_t act_dsp(uint8_t a)
     }
 }
 
-static bool act_block(uint8_t a)  { return a == UI_ACT_BLOCK_RX || a == UI_ACT_BLOCK_TX; }
-static bool act_switch(uint8_t a) { return a == UI_ACT_MEM || act_dsp(a) || act_block(a); }
+static bool act_switch(uint8_t a) { return a == UI_ACT_MEM || act_dsp(a); }
 
 /* The switches that are on, as the radio says. */
 static uint16_t menu_lit(const ui_state_t *st)
 {
     uint16_t m = st->atu_mem ? 1u << UI_ACT_MEM : 0;
-    /* TailChaser's blocks: lit is blocked. */
-    if (TC_FACE && st->tg_locked) m |= 1u << UI_ACT_BLOCK_RX;
-    if (TC_FACE && st->muted)     m |= 1u << UI_ACT_BLOCK_TX;
     for (uint8_t a = UI_ACT_NB; a <= UI_ACT_APF; a++)
         if (st->dsp_on & act_dsp(a)) m |= (uint16_t)(1u << a);
     return m;
@@ -1204,12 +1151,6 @@ static int menu_build(const ui_state_t *st)
     static const uint8_t DSP[] = { UI_ACT_NB, UI_ACT_WNB, UI_ACT_NR, UI_ACT_ANF, UI_ACT_APF };
     const bool cw = st->mode && !strncasecmp(st->mode, "cw", 2);
     s_menu_n = 0;
-    if (TC_FACE) {
-        /* The repeater's receiver and transmitter, and nothing of a radio's. */
-        s_menu[s_menu_n++] = UI_ACT_BLOCK_RX;
-        s_menu[s_menu_n++] = UI_ACT_BLOCK_TX;
-        return s_menu_n;
-    }
     if (st->has_tune) s_menu[s_menu_n++] = UI_ACT_TUNE;
     if (st->has_atu)  s_menu[s_menu_n++] = UI_ACT_ATU;
     if (st->has_atu)  s_menu[s_menu_n++] = UI_ACT_MEM;
@@ -1620,7 +1561,6 @@ static lv_point_t    s_slab_pt;
 static uint32_t      s_slab_wait;    /* a release, waiting to be a tap: when; 0 none */
 static bool          s_slab_wait_key;/* ...and keying if it is */
 static bool          s_slab_finger;  /* the antennas came up under a finger still down */
-static bool          s_press_tcm;    /* TailChaser: a press on the slab, towards its menu */
 static volatile bool s_slab_hold;    /* the antennas came up under it: the buzz is owed */
 RADIO_ONLY static float s_meter_disp = -127.0f;
 static lv_display_t *s_disp;
@@ -1670,7 +1610,7 @@ static float s_m_lo = -108.0f, s_m_hi = 0.0f;
 #endif
 static float smeter_frac(float dbm)
 {
-#if SVX_LOOK && !TC_FACE
+#if SVX_LOOK
     /* The reflector face's arc is the audio level: -60 to 0 dBFS, evenly. */
     if (dbm < -60.0f) dbm = -60.0f;
     if (dbm > 0.0f)   dbm = 0.0f;
@@ -1973,15 +1913,6 @@ static void edit_render(void)
     case ED_MENU: {
         const uint8_t a = s_menu[s_edit_idx];
         title = act_dsp(a) ? "DSP" : "MENU";
-        if (act_block(a)) {
-            /* TailChaser: the repeater it is for, and how the block stands --
-             * green open, red blocked, as the row's RX and TX. */
-            const bool on = s_menu_lit >> a & 1;
-            title = s_last.tg_name[0] ? s_last.tg_name : "REPEATER";
-            snprintf(v, sizeof v, "%s %s", a == UI_ACT_BLOCK_RX ? "RX" : "TX", on ? "BLOCKED" : "OPEN");
-            vcolor = on ? C_DANGER : C_GREEN;
-            break;
-        }
         /* The switches -- the tuner's memories, the DSP -- light when they
          * are on, as SmartSDR's buttons do, and are dimmed when off; a tap
          * turns them the other way. */
@@ -6835,502 +6766,17 @@ void ui_wifitest_turn(int32_t detents)
 }
 #endif /* WIFITEST_FACE */
 
-#if TAG_FACE
-/* --- TailChaser Tag: who was heard, through the knob's own microphone -------
- * The whole glass is the list, an entry at a time, the newest first; the
- * dial goes back through the older ones and on to the newest, an entry a
- * detent:
- *   over all, the state: LISTENING, or ON THE AIR while the newest's tag is
- *     being heard; under the battery, where in the list the face is;
- *   the callsign, big; under it LOCAL -- the repeater's own input, or the
- *     repeater itself -- or NETWORK;
- *   when it was heard, the day too if not today, and how long ago and for
- *     how long;
- *   the tag as the decoder hears it now: the start's match over the last
- *     frames, how far that start stands out, the level in the tag's band;
- *   at the foot a microphone and a gear. The microphone: the placement meter
- *     -- the level in the tag's band against the room's floor, the loudest of
- *     the last seconds, what to do, the tag's match, the counts -- and a tap
- *     anywhere, back. Anywhere else: the address card; held PICKER_HOLD_MS,
- *     the firmware picker, as on the clock.
- * A new entry brings the face to it and lights the screen. Every
- * TG_SHIFT_MIN minutes it all moves a pixel round a 3 x 3 square, as the
- * WiFi Test's. Built over the radio's face, which goes on under it unseen. */
-#define TG_TICK_MS    100
-#define TG_SHIFT_MIN  3
-#define TG_MIC_X      (CX - 40)
-#define TG_GEAR_X     (CX + 40)
-#define TG_ICON_Y     288
-#define TG_MIC_R      38                      /* px from the microphone's middle a tap may land */
-#define TG_ON_AIR_MS  3000                    /* the newest heard this recently: on the air */
-#define TG_LOUD_N     40                      /* the loudest of the last ~10 s, 4 levels a second */
-#define TG_BAR_X      60
-#define TG_BAR_Y      150
-#define TG_BAR_W      240
-#define TG_BAR_H      14
-#define TG_BAR_LO     (-100.0f)
-#define TG_BAR_HI     (-20.0f)
-#define TG_TAG_UNDER  38.0f                   /* the tag under the repeater's speech, dB (TailChaser's) */
-#define TG_CALL_Y     126                     /* the callsign's middle */
-#define TG_CALL_W     330                     /* ...and its room: nine wide letters step down to 28 */
-#define TGC_GOOD      0x3FD26A
-#define TGC_FAIR      0xFFB000
-#define TGC_POOR      0xFF4040
-
-static lv_obj_t   *s_tg, *s_tg_in, *s_tg_main, *s_tg_mp;
-static lv_obj_t   *s_tg_cap, *s_tg_pos, *s_tg_call, *s_tg_kind, *s_tg_time, *s_tg_ago, *s_tg_now;
-static lv_obj_t   *s_tg_mic, *s_tg_gear;
-static lv_obj_t   *s_tg_lvl, *s_tg_unit, *s_tg_track, *s_tg_fill, *s_tg_floor, *s_tg_loud, *s_tg_room;
-static lv_obj_t   *s_tg_say, *s_tg_heard, *s_tg_counts, *s_tg_cpu;
-EXT_RAM_BSS_ATTR static tag_view_t s_tg_d, s_tg_new;   /* the face's, and the one handed over */
-static atomic_bool s_tg_due;
-static atomic_int  s_tg_detents;
-static bool        s_tg_have, s_tg_meter;
-static int         s_tg_at;                   /* the entry shown: 0 the newest */
-static int64_t     s_tg_top_ms;               /* the newest's first_ms and call: a new one comes */
-static char        s_tg_top_call[TAG_CALL_LEN + 1];
-static float       s_tg_loud_v[TG_LOUD_N];
-static int         s_tg_loud_i, s_tg_loud_n;
-static int8_t      s_tg_dx, s_tg_dy;
-static char        s_tg_call_was[TAG_CALL_LEN + 1];
-
-static void set_text(lv_obj_t *o, const char *s);
-static void set_text_color(lv_obj_t *o, lv_color_t c);
-static void vis(lv_obj_t *o, bool on);
-
-static lv_obj_t *tg_label(lv_obj_t *p, const lv_font_t *f, lv_color_t c, int32_t y, int32_t w)
-{
-    lv_obj_t *o = lv_label_create(p);
-    lv_obj_set_style_text_font(o, f, 0);
-    lv_obj_set_style_text_color(o, c, 0);
-    lv_label_set_text(o, "");
-    if (w) {
-        lv_obj_set_size(o, w, lv_font_get_line_height(f));
-        lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_CENTER, 0);
-        lv_label_set_long_mode(o, LV_LABEL_LONG_DOT);
-    }
-    lv_obj_align(o, LV_ALIGN_TOP_MID, 0, y - lv_font_get_line_height(f) / 2);
-    return o;
-}
-
-static lv_obj_t *tg_box(lv_obj_t *p, int32_t x, int32_t y, int32_t w, int32_t h, lv_color_t c)
-{
-    lv_obj_t *o = lv_obj_create(p);
-    lv_obj_remove_style_all(o);
-    lv_obj_set_pos(o, x, y);
-    lv_obj_set_size(o, w, h);
-    lv_obj_set_style_bg_color(o, c, 0);
-    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
-    return o;
-}
-
-static void tg_dur(char *s, size_t n, int64_t sec)
-{
-    if (sec < 0) sec = 0;
-    if (sec >= 86400) snprintf(s, n, "%ud %uh", (unsigned)(sec / 86400), (unsigned)(sec / 3600 % 24));
-    else if (sec >= 3600) snprintf(s, n, "%uh %02um", (unsigned)(sec / 3600), (unsigned)(sec / 60 % 60));
-    else if (sec >= 60) snprintf(s, n, "%u min", (unsigned)(sec / 60));
-    else snprintf(s, n, "%u s", (unsigned)sec);
-}
-
-/* How long ago entry e was last heard, and for how long, in seconds: false
- * when nothing tells (heard before this start, the time not known yet). */
-static bool tg_when(const tag_entry_t *e, int64_t *ago, int64_t *len)
-{
-    const tag_view_t *v = &s_tg_d;
-    if (e->now_start) {
-        *ago = (v->now_ms - e->last_ms) / 1000;
-        *len = (e->last_ms - e->first_ms) / 1000;
-        return true;
-    }
-    if (!v->now_unix || !e->last_unix) return false;
-    *ago = v->now_unix - e->last_unix;
-    *len = e->last_unix - e->first_unix;
-    return true;
-}
-
-/* The callsign, whole: in 48 where it fits, else smaller (fit_text.h), its
- * middle kept. Set again only when it changes. */
-static void tg_set_call(const char *call)
-{
-    if (!strcmp(s_tg_call_was, call)) return;
-    strlcpy(s_tg_call_was, call, sizeof s_tg_call_was);
-    const lv_font_t *f = fit_text(s_tg_call, call, &lv_font_montserrat_48, TG_CALL_W);
-    lv_obj_align(s_tg_call, LV_ALIGN_TOP_MID, 0, TG_CALL_Y - lv_font_get_line_height(f) / 2);
-}
-
-static bool tg_on_air(void)
-{
-    const tag_entry_t *e = tag_hist_at(&s_tg_d.h, 0);
-    return e && e->now_start && s_tg_d.now_ms - e->last_ms <= TG_ON_AIR_MS;
-}
-
-static float tg_loudest(void)
-{
-    float m = -120.0f;
-    for (int i = 0; i < s_tg_loud_n; i++)
-        if (s_tg_loud_v[i] > m) m = s_tg_loud_v[i];
-    return m;
-}
-
-/* Where the knob is, for the tag: in words, and a colour. The tag is about
- * TG_TAG_UNDER dB under the repeater's speech, so the loudest of the last
- * seconds, less that, against the room's floor is how far the tag stands
- * over what else the microphone hears. Heard clearly, it is said so. */
-static uint32_t tg_advice(float loud, const char **say)
-{
-    const tag_view_t *v = &s_tg_d;
-    const tag_stats_t *st = &v->st;
-    if (!v->listening) { *say = "No microphone"; return TGC_POOR; }
-    if (st->sync_avg >= TAG_SURE_AVG) { *say = "The tag is heard well"; return TGC_GOOD; }
-    if (st->all_dbfs > -3.0f) { *say = "Too loud: a little further"; return TGC_FAIR; }
-    if (loud - st->floor_dbfs < 12.0f) { *say = "Play the repeater near it"; return 0x94A3B8; }
-    const float over = loud - TG_TAG_UNDER - st->floor_dbfs;
-    if (over >= 0.0f) { *say = "A good place"; return TGC_GOOD; }
-    if (over >= -8.0f) { *say = "Fair: a little closer"; return TGC_FAIR; }
-    *say = "Closer to the speaker";
-    return TGC_POOR;
-}
-
-static int32_t tg_bar_x(float dbfs)
-{
-    float f = (dbfs - TG_BAR_LO) / (TG_BAR_HI - TG_BAR_LO);
-    if (f < 0) f = 0;
-    if (f > 1) f = 1;
-    return (int32_t)(f * TG_BAR_W);
-}
-
-static void tg_fill_meter(void)
-{
-    const tag_view_t *v = &s_tg_d;
-    const tag_stats_t *st = &v->st;
-    char b[64];
-    const float loud = tg_loudest();
-    const char *say;
-    const uint32_t c = tg_advice(loud, &say);
-    snprintf(b, sizeof b, "%.0f", (double)st->band_dbfs);
-    set_text(s_tg_lvl, v->listening ? b : "--");
-    lv_obj_set_width(s_tg_fill, tg_bar_x(st->band_dbfs));
-    lv_obj_set_style_bg_color(s_tg_fill, lv_color_hex(c), 0);
-    lv_obj_set_x(s_tg_floor, TG_BAR_X + tg_bar_x(st->floor_dbfs) - 1);
-    lv_obj_set_x(s_tg_loud, TG_BAR_X + tg_bar_x(loud) - 1);
-    snprintf(b, sizeof b, "room %.0f, loudest %.0f dBFS", (double)st->floor_dbfs, (double)loud);
-    set_text(s_tg_room, b);
-    set_text(s_tg_say, say);
-    set_text_color(s_tg_say, lv_color_hex(c));
-    const bool faint = st->sync_db >= TAG_TRY_DB && st->sync_avg >= TAG_TRY_AVG;
-    snprintf(b, sizeof b, "tag %s: %.3f, %.1f dB",
-             st->sync_avg >= TAG_SURE_AVG ? "heard" : faint ? "faint" : "not heard", (double)st->sync_avg,
-             (double)st->sync_db);
-    set_text(s_tg_heard, b);
-    set_text_color(s_tg_heard, st->sync_avg >= TAG_SURE_AVG ? lv_color_hex(TGC_GOOD)
-                               : faint                         ? lv_color_hex(TGC_FAIR)
-                                                               : C_TEXT2);
-    snprintf(b, sizeof b, "tried %u, read %u, CRC bad %u", (unsigned)st->tries, (unsigned)st->readings,
-             (unsigned)st->crc_bad);
-    set_text(s_tg_counts, b);
-    snprintf(b, sizeof b, "decoder %u%%, lost %u", (unsigned)v->cpu, (unsigned)v->lost);
-    set_text(s_tg_cpu, b);
-}
-
-static void tg_fill(void)
-{
-    if (!s_tg_have) return;
-    if (s_tg_meter) {
-        tg_fill_meter();
-        return;
-    }
-    const tag_view_t *v = &s_tg_d;
-    const tag_stats_t *st = &v->st;
-    const int n = tag_hist_count(&v->h);
-    char b[64], d1[16], d2[16];
-    if (!v->listening) {
-        set_text(s_tg_cap, "NO MICROPHONE");
-        set_text_color(s_tg_cap, lv_color_hex(TGC_POOR));
-    } else if (tg_on_air()) {
-        set_text(s_tg_cap, "ON THE AIR");
-        set_text_color(s_tg_cap, lv_color_hex(TGC_GOOD));
-    } else {
-        set_text(s_tg_cap, "LISTENING");
-        set_text_color(s_tg_cap, C_LABEL);
-    }
-    if (n > 1) snprintf(b, sizeof b, "%d / %d", n - s_tg_at, n);
-    else b[0] = 0;
-    set_text(s_tg_pos, b);
-
-    const tag_entry_t *e = tag_hist_at(&v->h, s_tg_at);
-    if (!e) {
-        tg_set_call("");
-        vis(s_tg_kind, false);
-        set_text(s_tg_time, "Nobody heard yet");
-        set_text(s_tg_ago, "a TailChaser repeater, played near");
-        set_text_color(s_tg_ago, C_LABEL);
-    } else {
-        tg_set_call(e->call);
-        set_text_color(s_tg_call, s_tg_at ? C_TEXT2 : C_TEXT);
-        vis(s_tg_kind, true);
-        set_text(s_tg_kind, e->local ? "LOCAL" : "NETWORK");
-        lv_obj_set_style_bg_color(s_tg_kind, e->local ? C_ACCENT : C_SUBTLE, 0);
-        set_text_color(s_tg_kind, e->local ? C_BG : C_TEXT2);
-        /* The time it came, the day too when not today. */
-        struct tm t, now;
-        const time_t f = (time_t)e->first_unix, nu = (time_t)v->now_unix;
-        if (e->first_unix && localtime_r(&f, &t)) {
-            static const char *const MO[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-            const bool today = v->now_unix && localtime_r(&nu, &now) && now.tm_year == t.tm_year &&
-                               now.tm_yday == t.tm_yday;
-            if (today) snprintf(b, sizeof b, "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
-            else snprintf(b, sizeof b, "%d %s %02d:%02d", t.tm_mday, MO[t.tm_mon], t.tm_hour, t.tm_min);
-        } else {
-            snprintf(b, sizeof b, "--:--");
-        }
-        set_text(s_tg_time, b);
-        int64_t ago, len;
-        /* An over of one reading has no length to tell. */
-        if (s_tg_at == 0 && tg_on_air()) {
-            const int64_t on = (e->last_ms - e->first_ms) / 1000;
-            tg_dur(d2, sizeof d2, on);
-            if (on > 0) snprintf(b, sizeof b, "on the air for %s", d2);
-            else snprintf(b, sizeof b, "on the air");
-            set_text_color(s_tg_ago, lv_color_hex(TGC_GOOD));
-        } else if (tg_when(e, &ago, &len)) {
-            tg_dur(d1, sizeof d1, ago);
-            tg_dur(d2, sizeof d2, len);
-            if (len > 0) snprintf(b, sizeof b, "%s ago, for %s", d1, d2);
-            else snprintf(b, sizeof b, "%s ago", d1);
-            set_text_color(s_tg_ago, C_TEXT2);
-        } else {
-            b[0] = 0;
-        }
-        set_text(s_tg_ago, b);
-    }
-    /* The tag now, as the decoder hears it. */
-    const bool sure = st->sync_avg >= TAG_SURE_AVG;
-    const bool faint = st->sync_db >= TAG_TRY_DB && st->sync_avg >= TAG_TRY_AVG;
-    snprintf(b, sizeof b, "sync %.3f  %.0f dB  %.0f dBFS", (double)st->sync_avg, (double)st->sync_db,
-             (double)st->band_dbfs);
-    set_text(s_tg_now, v->listening ? b : "");
-    set_text_color(s_tg_now, sure ? lv_color_hex(TGC_GOOD) : faint ? lv_color_hex(TGC_FAIR) : C_LABEL);
-}
-
-static void tg_show_meter(bool on)
-{
-    s_tg_meter = on;
-    vis(s_tg_main, !on);
-    vis(s_tg_mp, on);
-    if (on) {
-        set_text(s_tg_cap, "MICROPHONE");
-        set_text_color(s_tg_cap, C_LABEL);
-        set_text(s_tg_pos, "");
-    }
-    tg_fill();
-}
-
-/* The newest come: a new entry, or the list emptied. */
-static void tg_took(void)
-{
-    const tag_view_t *v = &s_tg_d;
-    if (v->listening) {                       /* without a microphone the levels are nothing, not 0 dBFS */
-        s_tg_loud_v[s_tg_loud_i] = v->st.band_dbfs;
-        s_tg_loud_i = (s_tg_loud_i + 1) % TG_LOUD_N;
-        if (s_tg_loud_n < TG_LOUD_N) s_tg_loud_n++;
-    }
-    const tag_entry_t *e = tag_hist_at(&v->h, 0);
-    const bool first = !s_tg_have;
-    s_tg_have = true;
-    if (!e) {
-        s_tg_top_ms = 0;
-        s_tg_top_call[0] = 0;
-        s_tg_at = 0;
-        return;
-    }
-    if (e->first_ms != s_tg_top_ms || strcmp(e->call, s_tg_top_call)) {
-        s_tg_top_ms = e->first_ms;
-        strlcpy(s_tg_top_call, e->call, sizeof s_tg_top_call);
-        if (!first && e->now_start) {           /* someone new: shown, and the screen lit */
-            s_tg_at = 0;
-            ui_note_activity();
-        }
-    }
-    const int n = tag_hist_count(&v->h);
-    if (s_tg_at >= n) s_tg_at = n ? n - 1 : 0;
-}
-
-static void tg_shift(void)
-{
-    static const int8_t STEP[9][2] = {
-        { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 },
-    };
-    const int i = (int)(lv_tick_get() / 60000u / TG_SHIFT_MIN % 9);
-    if (STEP[i][0] == s_tg_dx && STEP[i][1] == s_tg_dy) return;
-    s_tg_dx = STEP[i][0];
-    s_tg_dy = STEP[i][1];
-    lv_obj_set_pos(s_tg_in, s_tg_dx, s_tg_dy);
-}
-
-static void tg_timer_cb(lv_timer_t *t)
-{
-    (void)t;
-    bool redo = false;
-    if (atomic_load(&s_tg_due)) {
-        s_tg_d = s_tg_new;
-        atomic_store(&s_tg_due, false);
-        tg_took();
-        redo = true;
-    }
-    const int d = atomic_exchange(&s_tg_detents, 0);
-    if (d) {
-        /* Back (anticlockwise) to the older, on to the newest; the meter, a
-         * turn closes. */
-        if (s_tg_meter) {
-            tg_show_meter(false);
-        } else {
-            const int n = s_tg_have ? tag_hist_count(&s_tg_d.h) : 0;
-            int at = s_tg_at - d;
-            if (at > n - 1) at = n - 1;
-            if (at < 0) at = 0;
-            s_tg_at = at;
-        }
-        redo = true;
-    }
-    if (screen_hidden()) return;
-    if (redo) tg_fill();
-    tg_shift();
-}
-
-static bool tg_mic_at(lv_point_t p)
-{
-    const int32_t dx = p.x - TG_MIC_X, dy = p.y - TG_ICON_Y;
-    return dx * dx + dy * dy <= TG_MIC_R * TG_MIC_R;
-}
-
-/* A tap: the meter away, or the microphone, the meter. With the card up the
- * tap is the card's, to put it away. */
-static bool tg_tap(lv_point_t p)
-{
-    if (!s_tg || addresses_up()) return false;
-    if (s_tg_meter) {
-        tg_show_meter(false);
-        return true;
-    }
-    if (!tg_mic_at(p)) return false;
-    tg_show_meter(true);
-    return true;
-}
-
-static lv_obj_t *tg_page(void)
-{
-    lv_obj_t *p = lv_obj_create(s_tg_in);
-    lv_obj_remove_style_all(p);
-    lv_obj_set_size(p, 360, 360);
-    lv_obj_remove_flag(p, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
-    return p;
-}
-
-static void tg_build(void)
-{
-    s_tg = lv_obj_create(s_scr);
-    lv_obj_remove_style_all(s_tg);
-    lv_obj_set_size(s_tg, 360, 360);
-    lv_obj_set_pos(s_tg, 0, 0);
-    lv_obj_set_style_bg_color(s_tg, C_BG, 0);
-    lv_obj_set_style_bg_opa(s_tg, LV_OPA_COVER, 0);
-    lv_obj_remove_flag(s_tg, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(s_tg, LV_OBJ_FLAG_SCROLLABLE);
-    s_tg_in = lv_obj_create(s_tg);
-    lv_obj_remove_style_all(s_tg_in);
-    lv_obj_set_size(s_tg_in, 360, 360);
-    lv_obj_remove_flag(s_tg_in, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(s_tg_in, LV_OBJ_FLAG_SCROLLABLE);
-
-    /* Over both pages the state, above the knob's battery; where in the
-     * list, under it. */
-    s_tg_cap = tg_label(s_tg_in, &lv_font_montserrat_14, C_LABEL, 26, 0);
-    s_tg_pos = tg_label(s_tg_in, &lv_font_montserrat_14, C_LABEL, 68, 0);
-    s_tg_main = tg_page();
-    s_tg_mp = tg_page();
-
-    lv_obj_t *p = s_tg_main;
-    s_tg_call = tg_label(p, &lv_font_montserrat_48, C_TEXT, TG_CALL_Y, 0);
-    s_tg_kind = lv_label_create(p);
-    lv_obj_set_style_text_font(s_tg_kind, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_bg_opa(s_tg_kind, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(s_tg_kind, 9, 0);
-    lv_obj_set_style_pad_hor(s_tg_kind, 10, 0);
-    lv_obj_set_style_pad_ver(s_tg_kind, 2, 0);
-    lv_label_set_text(s_tg_kind, "");
-    lv_obj_align(s_tg_kind, LV_ALIGN_TOP_MID, 0, 164);
-    s_tg_time = tg_label(p, &lv_font_montserrat_20, C_TEXT2, 210, 300);
-    s_tg_ago = tg_label(p, &lv_font_montserrat_14, C_TEXT2, 236, 290);
-    s_tg_now = tg_label(p, &lv_font_montserrat_14, C_LABEL, 258, 290);
-    s_tg_mic = lv_label_create(p);
-    lv_obj_set_style_text_font(s_tg_mic, &font_btmic_28, 0);
-    lv_obj_set_style_text_color(s_tg_mic, C_TEXT2, 0);
-    lv_label_set_text(s_tg_mic, SYM_MIC);
-    lv_obj_align(s_tg_mic, LV_ALIGN_CENTER, TG_MIC_X - CX, TG_ICON_Y - CY);
-    s_tg_gear = lv_label_create(p);
-    lv_obj_set_style_text_font(s_tg_gear, &lv_font_montserrat_28, 0);
-    lv_obj_set_style_text_color(s_tg_gear, C_TEXT2, 0);
-    lv_label_set_text(s_tg_gear, LV_SYMBOL_SETTINGS);
-    lv_obj_align(s_tg_gear, LV_ALIGN_CENTER, TG_GEAR_X - CX, TG_ICON_Y - CY);
-
-    /* The placement meter. */
-    p = s_tg_mp;
-    s_tg_lvl = tg_label(p, &lv_font_montserrat_48, C_TEXT, 104, 0);
-    s_tg_unit = tg_label(p, &lv_font_montserrat_14, C_LABEL, 136, 0);
-    set_text(s_tg_unit, "dBFS in the tag's band");
-    s_tg_track = tg_box(p, TG_BAR_X, TG_BAR_Y, TG_BAR_W, TG_BAR_H, C_SUBTLE);
-    lv_obj_set_style_radius(s_tg_track, 3, 0);
-    s_tg_fill = tg_box(s_tg_track, 0, 0, 0, TG_BAR_H, lv_color_hex(TGC_GOOD));
-    lv_obj_set_style_radius(s_tg_fill, 3, 0);
-    s_tg_floor = tg_box(p, TG_BAR_X, TG_BAR_Y - 4, 2, TG_BAR_H + 8, C_TEXT2);
-    s_tg_loud = tg_box(p, TG_BAR_X, TG_BAR_Y - 4, 2, TG_BAR_H + 8, C_ACCENT);
-    s_tg_room = tg_label(p, &lv_font_montserrat_14, C_TEXT2, 184, 280);
-    s_tg_say = tg_label(p, &lv_font_montserrat_20, C_TEXT, 212, 300);
-    s_tg_heard = tg_label(p, &lv_font_montserrat_14, C_TEXT2, 242, 290);
-    s_tg_counts = tg_label(p, &lv_font_montserrat_14, C_LABEL, 266, 280);
-    s_tg_cpu = tg_label(p, &lv_font_montserrat_14, C_LABEL, 288, 260);
-
-    vis(s_tg_mp, false);
-    vis(s_tg_kind, false);
-    set_text(s_tg_cap, "LISTENING");
-    set_text(s_tg_time, "Nobody heard yet");
-    lv_timer_create(tg_timer_cb, TG_TICK_MS, NULL);
-}
-
-void ui_tctag_data(const tag_view_t *v)
-{
-    /* Handed over when the face has taken the last: one writer (app_main's
-     * loop), one reader (the timer above). */
-    if (atomic_load(&s_tg_due)) return;
-    s_tg_new = *v;
-    atomic_store(&s_tg_due, true);
-}
-
-void ui_tctag_turn(int32_t detents)
-{
-    if (detents) atomic_fetch_add(&s_tg_detents, (int)detents);
-}
-#endif /* TAG_FACE */
-
-
 /* The faces that own the glass whole, with a gear at their foot for the
  * card and the picker: EpiBeam's compass, ADS-B Radar's radar -- and the
  * clock and the weather, the whole of their glass the gear. */
-#define GEAR_FACE (EPI_FACE || RADAR_FACE || CLOCK_FACE || WEATHER_FACE || WIFITEST_FACE || TAG_FACE)
+#define GEAR_FACE (EPI_FACE || RADAR_FACE || CLOCK_FACE || WEATHER_FACE || WIFITEST_FACE)
 __attribute__((unused)) static bool gear_at(lv_point_t p)
 {
 #if EPI_FACE
     return beam_gear_at(p);
 #elif RADAR_FACE
     return radar_gear_at(p);
-#elif CLOCK_FACE || WEATHER_FACE || WIFITEST_FACE || TAG_FACE
-    /* TailChaser Tag's microphone is the tap's first (tg_tap): a hold there
-     * is the picker's as anywhere. */
+#elif CLOCK_FACE || WEATHER_FACE || WIFITEST_FACE
     (void)p;
     return true;
 #else
@@ -7390,10 +6836,6 @@ static void tap(lv_point_t p, uint32_t held)
     /* The alarms: one ringing, stopped; the list, open; or the clock's
      * middle, opening it. */
     if (al_tap(p)) return;
-#endif
-#if TAG_FACE
-    /* The microphone: the placement meter; the meter, away. */
-    if (tg_tap(p)) return;
 #endif
 #if GEAR_FACE
     /* The gear: the address card, for the page -- locked too, as the card
@@ -7520,9 +6962,6 @@ static void tap(lv_point_t p, uint32_t held)
     /* The lock left of the talkgroup, the mute right of it: toggles, with or
      * without a link. */
     if (p.y >= 104 && p.y < 140) {
-        /* TailChaser's RX and TX there only show the blocks: they are set
-         * in the menu held on the slab, where a stray tap cannot. */
-        if (TC_FACE) return;
         if (p.x < CX - 38) { if (!PHONE_FACE) s_lock_tap = true; return; }
         if (p.x > CX + 38) { s_mute_tap = true; return; }
     }
@@ -7583,26 +7022,6 @@ static void tap(lv_point_t p, uint32_t held)
         if (UBER_FACE && s_nspots > 0) edit_open(ED_SPOT, &s_last);
         return;
     }
-#if TC_FACE
-    /* TailChaser's row: the link's state | volume | the speaker (before the
-     * receiver's below: its status says rx_only). */
-    if (p.y >= 208 && p.y < PTT_TOP) {
-        if (p.x > CX + 74) {
-            const bool shown = lv_tick_elaps(s_spk_tapped) < SPK_SHOW_MS ? s_spk_want : s_last.spk_muted;
-            s_spk_want   = !shown;
-            s_spk_tapped = tick_mark(lv_tick_get());
-            memset(&s_commit, 0, sizeof s_commit);
-            s_commit.action = UI_ACT_SPK_MUTE;
-            s_commit.on     = s_spk_want;
-            s_have_commit   = true;
-            set_text(s_tc_spk, s_spk_want ? SYM_MUTED : SYM_SOUND);
-            set_text_color(s_tc_spk, s_spk_want ? C_DANGER : C_TEXT2);
-        } else if (p.x > CX + 12) {
-            edit_open(ED_VOL, &s_last);
-        }
-        return;
-    }
-#endif
 #if NET_PROV_CHAN_STEP
     /* The step's name, in FM or AM from 27 MHz: their channel step, chosen
      * (GitHub #34). Elsewhere, and in other modes, it is no control. Where
@@ -7658,23 +7077,6 @@ static void pressing_cb(lv_event_t *e)
      * come up meanwhile too, which keep the antennas shut. */
     if (s_press_ant && held >= ANT_HOLD_MS) s_ptt_armed = false;
     if (s_edit != ED_NONE || s_asking) return;
-#if TC_FACE
-    /* TailChaser: held on the slab, the repeater's blocks -- on the air too,
-     * when a transmitter that should not be is what one wants them for. */
-    if (s_press_tcm && held >= ANT_HOLD_MS) {
-        lv_point_t q = s_press_pt;
-        lv_indev_t *indev = lv_indev_active();
-        if (indev) lv_indev_get_point(indev, &q);
-        if (s_gestured || !s_last.link_ok) {
-            s_press_tcm = false;
-        } else if (in_place(q, s_press_pt)) {
-            s_press_tcm = false;
-            s_slab_hold = true;              /* the motor says so: ui_take_slab_hold() */
-            edit_open(ED_MENU, &s_last);
-            return;
-        }
-    }
-#endif
     if (s_press_ant && held >= ANT_HOLD_MS) {
         lv_point_t q = s_press_pt;
         lv_indev_t *indev = lv_indev_active();
@@ -7735,7 +7137,6 @@ static void release_cb(lv_event_t *e)
                  s_press_picker ? " (towards the picker)" : "", (unsigned)held);
     s_press_picker = false;
     s_press_card   = false;
-    s_press_tcm    = false;
     /* Hold to transmit: the lift unkeys, PTT_REARM_MS from now (slab_cb) --
      * unless the finger is back sooner (touch_cb). A press too short to have
      * keyed is nothing. */
@@ -8006,14 +7407,13 @@ static void touch_cb(lv_event_t *e)
 #endif
 #else
     /* With the addresses up, on the S-meter or on them: see PICKER_HOLD_MS.
-     * On TailChaser's face also the repeater's name, held as long. With no
-     * link, not the S-meter: the warning only on itself (nolink_warn_up). */
+     * With no link, not the S-meter: the warning only on itself
+     * (nolink_warn_up). */
     {
         const bool on_them = shown_at(s_netinfo, p) || shown_at(s_warn_panel, p);
         const bool meter   = p.y < 104 && !nolink_warn_up();
-        const bool name    = TC_FACE && s_edit == ED_NONE && !s_asking && shown_at(s_mem_big, p);
-        s_press_picker     = (addresses_up() && (meter || on_them)) || name;
-        s_press_picker_off = s_press_picker && !on_them && !name;
+        s_press_picker     = addresses_up() && (meter || on_them);
+        s_press_picker_off = s_press_picker && !on_them;
         /* Or, with them not up yet, on the S-meter: see NETINFO_HOLD_MS --
          * nor with no link's warning up, which would hide the card at once. */
         s_press_card = meter && !s_press_picker && !aux_spot(p);
@@ -8135,12 +7535,6 @@ static void touch_cb(lv_event_t *e)
      * while an editor is open, when a tap there accepts the edit. With no
      * link the slab would arm a transmitter we cannot reach. */
     if (!RX_FACE && !GEAR_FACE && p.y >= PTT_TOP && s_edit == ED_NONE && s_last.link_ok) {
-#if TC_FACE
-        /* TailChaser keys nothing: held, the slab brings the repeater's
-         * blocks (pressing_cb); a tap there is nothing. */
-        s_press_tcm = true;
-        return;
-#endif
 #if !PHONE_FACE
         /* Hold to transmit (the configuration page's choice): see
          * PTT_HOLD_KEY_MS. No antennas on a hold here -- a swipe down brings
@@ -8358,7 +7752,7 @@ static void add_rx_notches(void)
 static void add_ticks(void)
 {
     static const struct { float dbm; uint8_t len; uint8_t kind; } TICKS[] = {
-#if SVX_LOOK && !TC_FACE
+#if SVX_LOOK
         { -48, 6, 0 }, { -36, 6, 0 }, { -24, 6, 0 }, { -18, 6, 0 },
         { -12, 11, 1 },                        /* -12 dBFS -- where yellow starts */
         { -6, 6, 2 }, { -3, 6, 2 }, { 0, 9, 2 },
@@ -8392,38 +7786,8 @@ static void add_ticks(void)
         lv_obj_set_style_line_color(ln,
             TICKS[i].kind == 1 ? C_TEXT2 : TICKS[i].kind == 2 ? C_WARN : C_LABEL, 0);
         lv_obj_set_style_line_rounded(ln, true, 0);
-#if TC_FACE
-        /* TailChaser's S-points, numbered just inside their ticks, as the
-         * repeater's own status page names them: 1 to 9, then +20 to +60. */
-        static const char *const SNUM[] = { "1", "3", "5", "7", "9", "+20", "+40", "+60" };
-        _Static_assert(sizeof SNUM / sizeof SNUM[0] == sizeof TICKS / sizeof TICKS[0], "a number a tick");
-        const int rl = r0 - (TICKS[i].dbm > -73.0f ? 15 : 9);
-        lv_obj_t *nl = lv_label_create(s_rx_ticks);
-        lv_obj_set_style_text_font(nl, &lv_font_montserrat_14, 0);
-        lv_obj_set_style_text_color(nl, TICKS[i].kind == 1 ? C_TEXT2 : TICKS[i].kind == 2 ? C_WARN : C_LABEL, 0);
-        lv_label_set_text(nl, SNUM[i]);
-        lv_obj_align(nl, LV_ALIGN_CENTER, (int32_t)lroundf(rl * c), (int32_t)lroundf(rl * sn));
-#endif
     }
 }
-
-#if TC_FACE
-/* TailChaser's clock, under the slab's word: the local time to the second,
- * as the knob's wall clock has it -- dashes until the internet has told it.
- * Not drawn while nobody sees the face. */
-static lv_obj_t *s_tc_clock;
-static void set_text(lv_obj_t *o, const char *s);
-static void tc_clock_cb(lv_timer_t *t)
-{
-    (void)t;
-    if (screen_hidden()) return;
-    struct tm lt;
-    char b[12];
-    if (wallclock_now(&lt, NULL, NULL)) snprintf(b, sizeof b, "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
-    else                                 snprintf(b, sizeof b, "--:--:--");
-    set_text(s_tc_clock, b);
-}
-#endif
 
 static void build(void)
 {
@@ -8459,12 +7823,6 @@ static void build(void)
     lv_obj_set_style_arc_width(s_ring, 4, LV_PART_MAIN);
     lv_obj_set_style_arc_color(s_ring, C_BG, LV_PART_MAIN);
     lv_obj_set_style_arc_width(s_ring, 0, LV_PART_INDICATOR);
-#if TC_FACE
-    /* TailChaser's voice line runs just inside it, over the meter, and the
-     * repeater keyed is when that line moves: the ring only below, where no
-     * arc is -- the red slab says the rest (the user, 2026-11-20). */
-    lv_arc_set_bg_angles(s_ring, (ARC_ROT + ARC_SPAN) % 360, ARC_ROT);
-#endif
     /* Hidden in receive, not drawn in the background's colour: an invisible
      * ring the size of the glass was still drawn under every redraw. */
     lv_obj_add_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
@@ -8526,12 +7884,10 @@ static void build(void)
         s_rx_val[z]  = 0;
     }
 #endif /* NAMED_RX: the S-meter in one object */
-#if VFO_HAS_SDR || TC_FACE
+#if VFO_HAS_SDR
     /* A web SDR's S-meter: a thin line just outside the radio's, on its
      * scale, in the SDR's blue -- clear of the notches and the ticks, and
-     * over the hairline, which only shows in transmit, when this does not.
-     * TailChaser's is the voice its repeater transmits, in gold, always
-     * there. */
+     * over the hairline, which only shows in transmit, when this does not. */
     s_sdr_arc = lv_arc_create(s_scr);
     lv_obj_set_size(s_sdr_arc, SDR_R * 2, SDR_R * 2);
     lv_obj_center(s_sdr_arc);
@@ -8544,10 +7900,10 @@ static void build(void)
     lv_obj_set_style_arc_width(s_sdr_arc, 4, LV_PART_MAIN);
     lv_obj_set_style_arc_color(s_sdr_arc, C_SUBTLE, LV_PART_MAIN);
     lv_obj_set_style_arc_width(s_sdr_arc, 4, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(s_sdr_arc, TC_FACE ? C_ACCENT : C_SDR, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(s_sdr_arc, C_SDR, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(s_sdr_arc, false, LV_PART_MAIN);
     lv_obj_set_style_arc_rounded(s_sdr_arc, false, LV_PART_INDICATOR);
-    if (!TC_FACE) lv_obj_add_flag(s_sdr_arc, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_sdr_arc, LV_OBJ_FLAG_HIDDEN);
 #endif
     s_rx_ticks = mkgroup();
     s_tx_ticks = mkgroup();
@@ -8657,12 +8013,11 @@ static void build(void)
         led_show(&s_swr_led, false);
         led_show(&s_pwr_led, false);
         led_show(&s_mic_led, false);
-#if VFO_HAS_SDR || TC_FACE
-        /* The web SDR's line holds its peak the same way; TailChaser's
-         * voice's, in white. */
-        static const uint32_t sdr[1] = { TC_FACE ? 0xFFFFFF : SDR_HEX };
+#if VFO_HAS_SDR
+        /* The web SDR's line holds its peak the same way. */
+        static const uint32_t sdr[1] = { SDR_HEX };
         led_build(&s_sdr_led, ARC_ROT, ARC_SPAN, SDR_R, 4, false, sdr, 1);
-        led_show(&s_sdr_led, TC_FACE);
+        led_show(&s_sdr_led, false);
 #endif
     }
 
@@ -8719,12 +8074,6 @@ static void build(void)
      * above belongs to the talker, whose callsign needs all of its width. */
     s_lock_icon = mklabel(&font_svx_icons_24, C_LABEL, CX - 76, 122, SYM_UNLOCK);
     s_mute_icon = mklabel(&font_svx_icons_24, C_LABEL, CX + 76, 122, SYM_SOUND);
-#if TC_FACE
-    lv_obj_set_style_text_font(s_lock_icon, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_font(s_mute_icon, &lv_font_montserrat_20, 0);
-    lv_label_set_text(s_lock_icon, "RX");
-    lv_label_set_text(s_mute_icon, "TX");
-#endif
 #if PHONE_FACE
     /* The row's middle is a number -- +32475123456 is 160 px wide -- and
      * there is no lock: the mute moves out of its way, inside the ticks. */
@@ -8790,12 +8139,6 @@ static void build(void)
                          LV_SYMBOL_VOLUME_MID " 40");
     s_mic      = mklabel(&font_mic_14,           C_TEXT2,  CX + 104, 222,
                          SYM_MIC " 100");
-#if TC_FACE
-    /* Nothing to say: the microphone's place is the speaker's, which mutes
-     * every repeater -- a tap each way. */
-    lv_obj_add_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
-    s_tc_spk = mklabel(&font_svx_icons_24, C_TEXT2, CX + 104, 221, SYM_SOUND);
-#endif
     if (RX_FACE) {
         /* A receiver has no RIT to set and no microphone: the step and the
          * volume share the row. */
@@ -8834,10 +8177,6 @@ static void build(void)
     lv_obj_set_style_text_align(s_ptt_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_pad_all(s_ptt_lbl, 0, 0);
     lv_obj_set_pos(s_ptt_lbl, PTT_LEFT, PTT_TOP + 14);
-#if TC_FACE
-    s_tc_clock = mklabel(&lv_font_montserrat_20, C_TEXT2, CX, PTT_TOP + 66, "--:--:--");
-    lv_timer_create(tc_clock_cb, 250, NULL);
-#endif
     lv_obj_remove_flag(s_ptt_lbl, LV_OBJ_FLAG_CLICKABLE);
     if (!RX_FACE && !PHONE_FACE) {
         /* The boom arm as the PTT, and the headset come with it down: a red
@@ -8946,12 +8285,6 @@ static void build(void)
     /* The WiFi Test, the same way: the battery between the page's name and
      * its dots. */
     wt_build();
-    lv_obj_move_foreground(s_knob_batt);
-#endif
-#if TAG_FACE
-    /* TailChaser Tag, the same way: the battery between the state and the
-     * place in the list. */
-    tg_build();
     lv_obj_move_foreground(s_knob_batt);
 #endif
 
@@ -10236,7 +9569,7 @@ void ui_update(const ui_state_t *st)
          * reflector under it. */
         if (st->tg_name[0])  snprintf(big, sizeof big, "%s", st->tg_name);
         else if (st->tg)     snprintf(big, sizeof big, "TG %lu", (unsigned long)st->tg);
-        else                 snprintf(big, sizeof big, TC_FACE ? "NO REPEATERS" : "MONITOR");
+        else                 snprintf(big, sizeof big, "MONITOR");
         snprintf(small, sizeof small, "%s", st->server);
 #else
         mem_texts(st, big, sizeof big, small, sizeof small);
@@ -10385,21 +9718,13 @@ void ui_update(const ui_state_t *st)
     else        snprintf(tb, sizeof tb, "TG --");
     set_text(s_mode, tb);
     set_text_color(s_mode, C_ACCENT);
-    /* TailChaser's says which repeater: its role, its place on the dial. */
-    set_text(s_step_lbl, TC_FACE && st->where[0] ? st->where
-                         : st->link_ok ? "connected" : st->connecting ? "connecting" : "disconnected");
+    set_text(s_step_lbl, st->link_ok ? "connected" : st->connecting ? "connecting"
+                                                                  : "disconnected");
     set_text_color(s_step_lbl, st->link_ok ? C_GREEN : st->connecting ? C_WARN : C_DANGER);
-#if TC_FACE
-    /* The blocks: green open, red blocked, grey while the repeater is not
-     * being read. */
-    set_text_color(s_lock_icon, !st->link_ok ? C_DISABLED : st->tg_locked ? C_DANGER : C_GREEN);
-    set_text_color(s_mute_icon, !st->link_ok ? C_DISABLED : st->muted ? C_DANGER : C_GREEN);
-#else
     set_text(s_lock_icon, st->tg_locked ? SYM_LOCK : SYM_UNLOCK);
     set_text_color(s_lock_icon, st->tg_locked ? C_WARN : C_LABEL);
     set_text(s_mute_icon, st->muted ? SYM_MUTED : SYM_SOUND);
     set_text_color(s_mute_icon, st->muted ? C_DANGER : C_LABEL);
-#endif
 #else
     if (mem && (st->mem_band || st->mem_all)) {
         /* The IC-9700's group is its band; a FlexRadio's memories have none. */
@@ -10514,13 +9839,6 @@ void ui_update(const ui_state_t *st)
     set_text(s_vol, tb);
     snprintf(tb, sizeof tb, SYM_MIC " %u", (unsigned)s_micgain);
     set_text(s_mic, tb);
-#if TC_FACE
-    {
-        const bool m = lv_tick_elaps(s_spk_tapped) < SPK_SHOW_MS ? s_spk_want : st->spk_muted;
-        set_text(s_tc_spk, m ? SYM_MUTED : SYM_SOUND);
-        set_text_color(s_tc_spk, m ? C_DANGER : C_TEXT2);
-    }
-#endif
 
     if (st->warn && st->warn[0] && !s_asking && s_edit == ED_NONE) {
         if (strcmp(lv_label_get_text(s_warn), st->warn) != 0) {
@@ -10559,13 +9877,7 @@ void ui_update(const ui_state_t *st)
     vu_set(&s_vu[0], live ? st->rx_level_db : -90.0f);
     vu_set(&s_vu[1], live ? st->tx_mic_dbm : -90.0f);
 #else
-#if TC_FACE
-    /* The receiver's signal, always: the repeater's transmitter keyed is not
-     * the knob's microphone. No signal is S0 itself, not the bar's tail
-     * creeping towards it -- else a sliver and the peak stay lit there. */
-    release(&s_meter_disp, st->smeter_dbm);
-    if (s_meter_disp < -126.5f) s_meter_disp = -127.0f;
-#elif REFLECTOR_FACE
+#if REFLECTOR_FACE
     /* The whole arc is the audio: what is heard in receive, the microphone in
      * transmit. */
     release(&s_meter_disp, st->tx ? st->tx_mic_dbm : st->rx_level_db);
@@ -10606,23 +9918,6 @@ void ui_update(const ui_state_t *st)
         lv_arc_set_value(s_rx_zone[z], v);
     }
 #endif /* NAMED_RX: the S-meter in one object */
-#if TC_FACE
-    /* The voice the repeater transmits, as played: the thin line, its peak
-     * held a second and falling at 30 dB/s, as the web SDRs' is. */
-    {
-        static float   s_vo_disp = -120.0f;
-        static peak_t  s_vo_pk = { .v = -120.0f };
-        static int16_t s_vo_val = -1;
-        release(&s_vo_disp, st->rx_level_db);
-        const float pk = peak_hold(&s_vo_pk, s_vo_disp, 30.0f);
-        led_set(&s_sdr_led, pk > -60.0f ? voice_frac(pk) : 0.0f, 0);
-        const int16_t v = (int16_t)(voice_frac(s_vo_disp) * 1000.0f);
-        if (v != s_vo_val) {                /* only what changed: see s_rx_val */
-            s_vo_val = v;
-            lv_arc_set_value(s_sdr_arc, v);
-        }
-    }
-#endif
 #endif /* PHONE_FACE: the whole arc */
 #if PHONE_FACE
     /* The call's time under the arc, and what it is doing. */
@@ -10659,13 +9954,7 @@ void ui_update(const ui_state_t *st)
     {
         char who[40];
         const unsigned secs = (unsigned)(st->talker_ms / 1000u);
-        if (st->tx && TC_FACE) {
-            /* The repeater on the air: who it repeats, and why it is keyed. */
-            set_text(s_srd, st->talker[0] ? st->talker : "ON AIR");
-            set_text(s_dbm, st->talker_info);
-            set_text_color(s_srd, C_TX_TEXT);
-            set_text_color(s_dbm, C_TX_TEXT);
-        } else if (st->tx) {
+        if (st->tx) {
             snprintf(who, sizeof who, "%d dB", (int)sig_pk);
             set_text(s_srd, who);
             set_text(s_dbm, "microphone");
@@ -10967,14 +10256,6 @@ void ui_update(const ui_state_t *st)
         }
 #if RX_FACE
         call_place();
-#endif
-    } else if (TC_FACE) {
-        /* The repeater's transmitter: TX while it is keyed -- the slab red
-         * with it -- and whether it may be. */
-        set_text_cut(s_ptt_lbl, s_ptt_lbl_shown, sizeof s_ptt_lbl_shown,
-                     !st->link_ok ? "----" : st->tx ? "TX" : st->muted ? "TX BLOCKED" : "STANDBY");
-#if TC_FACE
-        set_text_color(s_tc_clock, st->tx ? C_TX_TEXT : C_TEXT2);
 #endif
     } else if (st->rx_only)
         /* A receiver: the slab says so, dimmed, and keys nothing. */
@@ -11336,9 +10617,6 @@ void ui_saver_text(char *big, size_t nb, char *small, size_t ns)
 #elif WIFITEST_FACE
     label_copy(s_wt_rssi, big, nb);
     label_copy(s_wt_word, small, ns);
-#elif TAG_FACE
-    label_copy(s_tg_call, big, nb);
-    label_copy(s_tg_kind, small, ns);
 #elif CLOCK_FACE
     /* The time and the day, as the digital face has them. */
     struct tm lt;

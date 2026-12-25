@@ -165,8 +165,8 @@ network protocols as well as Icom's: a reference for those clients.
       a hold anywhere on the radar.
 - [ ] **The time on the screensavers** (asked 2026-11-20, not for now): HH:MM
       over every screensaver (the Matrix rain and the others), from the knob's
-      wall clock in the owner's zone, as TailChaser's face shows HH:MM:SS under
-      its slab -- dim, and nothing drawn before the time is known.
+      wall clock in the owner's zone -- dim, and nothing drawn before the time
+      is known.
 - [ ] **The WiFi Test, further** (vfo-knob-wifitest, first released in
       1.26.0): what its pings may miss.
       - [ ] a radio's load: an audio stream's worth of traffic, as TCI's
