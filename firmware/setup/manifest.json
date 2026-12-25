@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-setup",
-  "version": "1.35.0",
-  "file": "vfo-knob-setup-1.35.0.bin",
-  "sha256": "f375778498a05c2c26f8b3a5f9a8a7cad99737918d5c5dd1fcfaf346e59bcba3",
-  "size": 2166784
+  "version": "1.37.4",
+  "file": "vfo-knob-setup-1.37.4.bin",
+  "sha256": "ba6efedc461c96d8093e0645e6358c49f3ba750e1f3f5d40a7242f904300dd2f",
+  "size": 2101248
 }
