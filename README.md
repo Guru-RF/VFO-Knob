@@ -3,7 +3,7 @@
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-on6ure-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/on6ure)
 
 A hardware VFO knob and control head for [AetherSDR](https://github.com/aethersdr/AetherSDR),
-FlexRadio, the Icom IC-705, IC-7610, IC-9700 and IC-R8600, and the Xiegu X6100 and X6200 on
+FlexRadio, the Icom IC-705, IC-7300MK2, IC-7610, IC-9700 and IC-R8600, and the Xiegu X6100 and X6200 on
 [OpenX6X00](https://github.com/Guru-RF/OpenX6X00), built on the Waveshare ESP32-S3-Knob-Touch-LCD-1.8. Tune,
 change step, key the transmitter, watch the S-meter — over a USB-C cable or
 over WiFi. And, with firmware of their own, SVXConnect, a talkgroup knob for
@@ -31,13 +31,17 @@ protocol — the one RS-BA1 and wfview use — with receive and transmit audio,
 so knob and radio are a complete station with no computer in between. Its face
 wears Icom's colours, so which radio a knob is for shows at a glance. The same
 firmware runs the IC-7610, with MAIN or SUB and its antennas on a swipe, the
-IC-9700 on 2 m, 70 cm and 23 cm, and the IC-R8600 receiver, 10 kHz to 3 GHz,
+IC-9700 on 2 m, 70 cm and 23 cm, the IC-7300MK2 on HF, 6 m and 4 m, and the
+IC-R8600 receiver, 10 kHz to 3 GHz,
 which it never keys. The IC-7300MK2 uses 48 kHz LAN audio and has its
 squelch on the knob: [@s53zo](https://github.com/s53zo) added both in
-[#59](https://github.com/Guru-RF/VFO-Knob/pull/59) and checked the radio's
-login, CI-V reads and receive audio packets with a LAN bench client of their
-own. The knob itself has not yet been tried on one: its playback, transmit
-audio and PTT still await that test. The
+[#59](https://github.com/Guru-RF/VFO-Knob/pull/59) and
+[tried the knob on their own radio](https://github.com/Guru-RF/VFO-Knob/pull/59#issuecomment-7984967109):
+fifteen minutes of clear reception, the audio back after a reconnect, tuning
+both ways and the receive controls. Its PTT and transmit audio have been
+tested against a stand-in radio on a PC, not yet on the radio itself, and you
+set its modulation input to LAN yourself:
+[the IC-7300MK2](docs/icom.md#the-ic-7300mk2). The
 IC-7760 and IC-905 (up to 10 GHz) are based on wfview's descriptions and
 still await tests on the radios. A radio on a network cable left in **Standby (for Remote
 Control)** — the IC-7610, IC-9700 or IC-R8600 — is switched on when the knob
@@ -1000,7 +1004,7 @@ with **Use now** — see [SmartLink](#smartlink).
 With the radio connected, the page opens on its **controls** instead, in the
 knob's own colours: the frequency, typed or stepped, band, mode, filter, AGC,
 the preamp or RF gain, power, the tuner, the squelch where the receiver has
-one (the IC-705, the IC-9700, the IC-R8600, a Kiwi), MAIN/SUB and the antenna, RIT, the
+one (the IC-705, the IC-7300MK2, the IC-9700, the IC-R8600, a Kiwi), MAIN/SUB and the antenna, RIT, the
 [web SDR](#web-sdrs) and its balance, and the knob's volume and mic gain —
 everything the knob can set on the radio, and
 nothing that transmits. **Config** leads to the settings above, the radio
@@ -1299,7 +1303,14 @@ against it — the MIC profile note the page keeps among it, never a word of it
 to the radio; `flex_web` (`ctest -L mock`) that note's endpoint behind the
 page's login, and its section of the page in Chromium; `make -C tools/lvhost
 slab-check` the face's slab, its taps and holds, with the glass losing the
-finger.
+finger. `tools/mock_icom.py` is an Icom on the LAN — its login, CI-V and audio
+both ways, an IC-7300MK2's at 48 kHz in packets of 682 and 278 samples — that
+loses packets, answers late or stays on the air when told to, and transmits
+nothing (`--help` lists its flags): the `icom_client` test (`ctest -L mock`)
+runs the icom firmware's client (`components/icom_client`) against it, over by
+over — what goes out for a key and an unkey, every sample of the microphone,
+a key refused, late or lost, a link lost during an over, another radio chosen
+meanwhile — and that the knob never keys by itself.
 
 The companion firmware for the second chip is its own project (target
 `esp32`), reached over the USB-C the other way round. A knob's second chip
@@ -1393,7 +1404,11 @@ The knob keys a transmitter. Two things are worth knowing:
   a station's transmission when it leaves. As the dial for another station it
   is not — that station is still there — so try it before relying on it: key
   from the knob, pull its power, and see what the radio does. The radio's
-  transmit time-out is the backstop.
+  transmit time-out is the backstop. On the Icom firmware, a radio left on the
+  air when the network went is unkeyed as soon as the knob finds it again,
+  even if the knob restarted in between; a knob whose power was pulled has
+  forgotten it: see
+  [If the link goes during an over](docs/icom.md#if-the-link-goes-during-an-over).
 
 ## Hardware
 

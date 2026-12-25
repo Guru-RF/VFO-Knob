@@ -98,6 +98,30 @@ foreach(t test_tci_parse test_echo_ring test_tune test_ptt_fsm fuzz_tci test_civ
     add_test(NAME ${t} COMMAND ${t})
 endforeach()
 
+# The icom firmware's client itself (components/icom_client/icom_client.c, as
+# the firmware builds it, on vfo_core's PTT and tuning), against stand-in
+# radios (tools/mock_icom.py): an IC-7300MK2's 48 kHz beside the 24 kHz of the
+# others, its overs packet by packet, keys refused, late or lost, sessions
+# lost during an over. shim_icom first, for what the shared shim lacks.
+set(ICOM ${CMAKE_CURRENT_SOURCE_DIR}/../../components/icom_client)
+find_package(Threads REQUIRED)
+add_executable(icom_host src/icom_host.c shim/shim.c ${ICOM}/icom_client.c)
+target_include_directories(icom_host PRIVATE shim_icom shim ${ICOM}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/audio/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/net_prov/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/radio/include)
+target_compile_definitions(icom_host PRIVATE _GNU_SOURCE VFO_RADIO_ICOM=1)
+target_link_libraries(icom_host PRIVATE vfo_core Threads::Threads m)
+target_compile_options(icom_host PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare)
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME icom_client
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/icom_client.py
+                     --host $<TARGET_FILE:icom_host>
+                     --mock ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mock_icom.py)
+    set_tests_properties(icom_client PROPERTIES TIMEOUT 180 LABELS mock)
+endif()
+
 # The FlexRadio API's parsing (components/flex_client/flex_parse.c): pure C,
 # taken here as the knob takes it -- discovery packets and memory statuses
 # come off the network. radio.h's list helper beside it, with esp_err.h's

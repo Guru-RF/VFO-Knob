@@ -3,16 +3,20 @@
 `vfo-knob-icom` talks to an Icom radio itself, over the radio's own network
 protocol — the one RS-BA1 and wfview use — with receive and transmit audio:
 the knob and the radio are a complete station, with no computer in between.
-It knows the **IC-705** (its memories, its preamp), the **IC-7610** (MAIN
+It knows the **IC-705** (its memories, its preamp), the **IC-7300MK2** (HF,
+6 m and 4 m, and its squelch), the **IC-7610** (MAIN
 and SUB, its antennas and its tuner), the **IC-9700** (2 m, 70 cm and 23 cm,
 each band's power in its own watts) and the **IC-R8600** receiver (10 kHz to
 3 GHz and its three antennas — and nothing to key). Its face wears Icom's
 colours. An IC-705 can also be reached over Bluetooth:
 [Over Bluetooth](#over-bluetooth-ic-705).
 
-Three further models have partial support based on wfview's descriptions:
-the **IC-7300MK2** (HF, 6 m and 4 m), the **IC-7760**
-(MAIN and SUB, 200 W) and the **IC-905** (2 m to 6 cm, and
+With an IC-7300MK2, set the radio's modulation input to LAN yourself before
+you transmit. What has been tried on one, and what has not, is under
+[The IC-7300MK2](#the-ic-7300mk2).
+
+Two further models have partial support based on wfview's descriptions: the
+**IC-7760** (MAIN and SUB, 200 W) and the **IC-905** (2 m to 6 cm, and
 3 cm with its CX-10G, each band's power in its own watts). The knob
 does not switch their modulation input and
 does not read their memories; see [Not yet tried](#not-yet-tried).
@@ -384,6 +388,35 @@ you key.
 Nothing vibrates on the air — the motor sits beside the microphone and would be
 heard — and the radio's own transmit time-out is the backstop: set it.
 
+### If the link goes during an over
+
+The knob gives the over up as soon as the radio ends the session, or once it
+has heard nothing from the radio for five seconds. It switches its microphone
+off, says the unkey again in case the radio still hears it, logs out and
+restarts.
+
+It never keys by itself, and a press made without a link is refused, not kept
+for later. What it does keep, through the restart, is which radio it had
+keyed. If that radio is still transmitting on the knob's key when the two meet
+again, the knob unkeys it first. This holds for every radio in the knob's
+list, four at most: another one you turn to meanwhile is left alone, and keys
+as ever.
+
+**OTHERS KEYED**, and no key: four other radios are still waiting for their
+unkey, after changes to the list. Any of them may still be on the air. Make
+sure, at each of those radios, that its transmitter is off, and then go back to
+it with the knob: its record clears once the radio reports that it is
+receiving. Pulling the knob's power is no way out: the knob then forgets those
+radios, on the air or not.
+
+**What the knob cannot do** is reach a radio over a network that is gone, or
+remember an over with its own power pulled. The radio then stays on the air
+until it notices that the knob is away — how soon differs, and has not been
+measured on every model — or until its own transmit time-out. Even with the
+network back it can hold the old session for a minute or so, and only then can
+the knob unkey it. Icom's menus call the time-out the *Time-Out Timer*, and it
+may be off as the radio comes: set it before you transmit from the knob.
+
 ## Standby: switching the radio on and off
 
 As RS-BA1 does, the knob can switch on a radio that is in standby, and put it
@@ -508,27 +541,51 @@ The spectrum and waterfall are not part of this firmware: Icom documents the
 scope's data for the network and USB only, not for Bluetooth. Over the
 network, use `vfo-knob-icom`.
 
+## The IC-7300MK2
+
+[@s53zo](https://github.com/s53zo) added its 48 kHz LAN audio and its squelch
+on the knob ([#59](https://github.com/Guru-RF/VFO-Knob/pull/59)), and tried
+them on their own radio: first with a LAN bench client, then with the knob
+itself, on release v1.37.0
+([their report](https://github.com/Guru-RF/VFO-Knob/pull/59#issuecomment-7984967109)).
+
+**Tried on the radio, with the knob:** clear, steady reception for a full
+fifteen minutes on good WiFi (a very weak signal had dropouts), the audio back
+by itself after reconnecting, tuning from the knob and from the radio, USB,
+LSB, CW, AM and FM, FIL1 to FIL3, the preamp, the AGC, the S-meter, and the
+squelch, set from the knob and read back.
+
+**Not yet tried on the radio: the PTT and transmit audio.** The firmware has
+both, the same as for the other Icoms. They were tested on a PC, against a
+stand-in for the radio: the key and the unkey, the microphone at 48 kHz,
+packets lost, a link lost during an over. That shows what the knob sends, not
+what the radio makes of it. So make your first over a short one: into a dummy
+load, at low power, the radio's time-out timer set and the radio within reach.
+How it went is very welcome to know.
+
+What is its own:
+
+- the radio refuses 24 kHz audio and takes 48 kHz: 20 ms of mono PCM in two
+  packets, 682 and 278 samples. The knob converts between that rate and its
+  own 24 kHz;
+- the knob does **not switch the modulation input**: set it to LAN on the radio
+  (see [Transmitting](#transmitting)). It does read it, and its log says what
+  the radio's DATA OFF MOD and DATA MOD are set to;
+- the knob does **not read the memories**, so there is no memory mode;
+- the tuner and the RX ANT input are not offered: they switch relays;
+- the knob can wake it from standby, but offers no **STANDBY**
+  ([Standby](#standby-switching-the-radio-on-and-off)).
+
 ## Not yet tried
 
-[@s53zo](https://github.com/s53zo) added the IC-7300MK2's 48 kHz LAN audio
-and its squelch on the knob ([#59](https://github.com/Guru-RF/VFO-Knob/pull/59)),
-and with a LAN bench client of their own verified login and CI-V on an
-**IC-7300MK2**. The radio
-refused a 24 kHz stream request but accepted 48 kHz. It sent 20 ms of mono
-PCM in two packets (682 and 278 samples). The knob converts between that
-rate and its own 24 kHz. Frequency, mode, filter, S-meter, preamp, AGC,
-power, squelch, tuner and modulation input reads answered. The radio
-accepted a squelch write at its existing value and returned the same value.
-Playback on the knob, TX audio and PTT still need an end-to-end test.
-
-The IC-7760 and IC-905 still await hardware tests. For all three models:
+The IC-7760 and IC-905 still await hardware tests. For both:
 
 - the knob does **not switch the modulation input**: set it to LAN on the radio
   (see [Transmitting](#transmitting)). It does read it, and its log says what
   the radio's DATA OFF MOD and DATA MOD are set to;
 - the knob does **not read the memories**, so there is no memory mode;
-- on the IC-7300MK2 the tuner and RX ANT input are not offered, and
-  on the IC-7760 the antennas and the tuner: they switch relays;
+- on the IC-7760 the antennas and the tuner are not offered: they switch
+  relays;
 - the IC-905 has no RIT, so its face has no RIT either; its 0.5 W on 3 cm
   shows as % rather than watts, and its SWR reads only from 1 W forward: on
   13 and 6 cm above about half power, on 3 cm not at all;

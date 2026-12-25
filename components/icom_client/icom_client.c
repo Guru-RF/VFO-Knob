@@ -98,6 +98,7 @@ static const char *TAG = "icom";
 #define STREAM_DEAD_MS 5000          /* CI-V or audio silent: the session is gone */
 #define SLOW_TICK_MS   220           /* one slow-poll question per tick */
 #define CIV_FRESH_MS   1500          /* PTT only while CI-V is answering */
+#define KEY_SETTLE_MS  500           /* an RX this soon after a key: no word on it */
 #define MODIN_RETRY_MS 600           /* modulation inputs not read back: again */
 #define MODIN_TRIES    10            /* ...then left for the next over's end */
 #define STANDBY_ASK_MS 20000         /* KEEP ON or STANDBY, unanswered: withdrawn */
@@ -297,6 +298,44 @@ typedef struct {
 RTC_NOINIT_ATTR static modin_saved_t s_modin_saved;
 static modin_saved_t s_modin_left;    /* the record a new session found */
 
+/* Keyed by us over the network, and no RX from the radio since: the unkey is
+ * still owed then, whatever ended the over -- the session lost, the knob
+ * restarted (the PTT ladder's rung 4 is one) -- as not every radio stops when
+ * its client goes: wfview's server leaves the one behind it on the air. Owed
+ * to that radio alone, by its address, port and CI-V address: two servers can
+ * share an address, and one server have another radio behind it. A knob sent to
+ * another meanwhile does not unkey that one, and neither its RX nor an over
+ * there settles what the first is owed. */
+#define LAN_KEYED_MAGIC 0x4C4B4559u   /* "LKEY" */
+typedef struct { uint32_t magic, ip; uint16_t port; uint8_t civ; } lan_keyed_t;
+RTC_NOINIT_ATTR static lan_keyed_t s_lan_keyed[NET_PROV_RADIOS];     /* as many as the knob's list holds */
+
+/* What this radio is owed, or NULL. */
+static lan_keyed_t *lan_keyed(void)
+{
+    for (int i = 0; i < NET_PROV_RADIOS; i++) {
+        lan_keyed_t *k = &s_lan_keyed[i];
+        if (k->magic == LAN_KEYED_MAGIC && k->ip == s_ctl.to.sin_addr.s_addr &&
+            k->port == C.port && k->civ == C.civ_addr) return k;
+    }
+    return NULL;
+}
+
+#if !VFO_BT_RADIO
+/* Where a key to this radio is noted; NULL with every one owed to others -- a
+ * list changed, or addresses, with unkeys still owed. None of those is given up
+ * for it: the key is refused (ptt_permit_now). */
+static lan_keyed_t *lan_key_room(void)
+{
+    lan_keyed_t *k = lan_keyed();
+    for (int i = 0; !k && i < NET_PROV_RADIOS; i++)
+        if (s_lan_keyed[i].magic != LAN_KEYED_MAGIC) k = &s_lan_keyed[i];
+    return k;
+}
+
+static uint32_t s_t_lan_key;          /* our last key */
+#endif
+
 static _Alignas(int16_t) uint8_t s_rx[1500];
 static uint8_t *s_txa;              /* one outbound 20 ms frame, PSRAM */
 
@@ -422,12 +461,25 @@ static bool tracked(stream_t *s, uint8_t *b, size_t len)
     return raw_send(s, b, len);
 }
 
+/* A key (1C 00 01) whose over has ended, or an unkey from before this one. */
+static bool ptt_outdated(const stream_t *s, const uint8_t *b, size_t len)
+{
+    if (s != &s_civ || len != 0x15 + 8 || b[0x19] != 0x1C || b[0x1A] != 0x00) return false;
+    return (b[0x1B] == 0x01) != (S.ptt.state == PTT_REQ_ON || S.ptt.state == PTT_ON);
+}
+
 static void resend(stream_t *s, uint16_t seq)
 {
     if (!s->keep) return;
     for (int i = 0; i < KEEP_N; i++)
         if (s->keep_len[i] && s->keep_seq[i] == seq) {
-            raw_send(s, s->keep + i * KEEP_LEN, s->keep_len[i]);
+            const uint8_t *b = s->keep + i * KEEP_LEN;
+            /* What was asked for is done when it comes, however late: a lost
+             * key sent again after its over put the radio back on the air. An
+             * empty packet with its number, then, and it is not asked for
+             * again. */
+            if (ptt_outdated(s, b, s->keep_len[i])) control(s, 0x00, seq);
+            else raw_send(s, b, s->keep_len[i]);
             return;
         }
 }
@@ -1245,6 +1297,9 @@ static void ptt_dispatch(const ptt_out_t *o)
         C.tx_own = net_prov_tx_mic() == NET_TX_RADIO;
         if (!C.tx_own) modin_to_wlan();
         else           S.tx_mic_dbm = -60.0f;      /* the radio's microphone: not heard here */
+        lan_keyed_t *k = lan_key_room();
+        if (k) *k = (lan_keyed_t){ LAN_KEYED_MAGIC, s_ctl.to.sin_addr.s_addr, C.port, C.civ_addr };
+        s_t_lan_key = now_ms();
 #endif
         CIV(0x1C, 0x00, 0x01);
     }
@@ -1309,6 +1364,11 @@ static void ptt_dispatch(const ptt_out_t *o)
     if (o->left_tx)    { audio_in_set_active(false); ESP_LOGI(TAG, "*** RX ***");
                          modin_restore(); }
     if (o->refused)    { log_refusal(o->missing); modin_restore(); }
+#if !VFO_BT_RADIO
+    /* Refused, as far as the radio says: unkeyed all the same, should it have
+     * taken the key and be late to say so. */
+    if (o->refused && !o->missing && !o->send_unkey) CIV(0x1C, 0x00, 0x00);
+#endif
 }
 
 static uint32_t ptt_permit_now(uint32_t t)
@@ -1319,6 +1379,9 @@ static uint32_t ptt_permit_now(uint32_t t)
      * MAIN's frequency, which the dial is not showing. */
     if (!model_now()->rx_only && (model_now()->n_rx < 2 || (S.have_rx && S.rx == 0)))
         p |= PERMIT_TRX;
+#if !VFO_BT_RADIO
+    if (!lan_key_room()) p &= ~PERMIT_TRX;
+#endif
     if ((S.link == RADIO_LINK_READY || S.link == RADIO_LINK_DEGRADED) &&
         t - S.t_ready_ms >= 500) p |= PERMIT_LINK;
     /* Liveness means CI-V answering, not just control pings: a session can
@@ -1507,6 +1570,29 @@ static void rx_changed(void)
     if (model_now()->n_ant) CIV(0x12);
 }
 
+#if !VFO_BT_RADIO
+/* What the radio says of its transmitter, before the PTT hears it: false where
+ * it is no answer to our key. */
+static bool lan_ptt_report(bool on, uint32_t t)
+{
+    lan_keyed_t *owed = lan_keyed();
+    if (!on) {
+        /* An RX just after the key answers a question asked before it, or
+         * comes from a radio that has yet to switch. Taken for a refusal it
+         * ended the over here and not at the radio, which stayed on the air. */
+        if (t - s_t_lan_key < KEY_SETTLE_MS) return S.ptt.state != PTT_REQ_ON;
+        if (owed) owed->magic = 0;
+        return true;
+    }
+    /* On the air by our key, which the knob no longer holds: unkeyed. */
+    if (S.ptt.state == PTT_IDLE && owed) {
+        if (!S.tx) ESP_LOGW(TAG, "the radio still transmits on our key: unkeying it");
+        CIV(0x1C, 0x00, 0x00);
+    }
+    return true;
+}
+#endif
+
 static void civ_frame(const uint8_t *f, size_t n, uint32_t t)
 {
     /* FE FE <to> <from> <cmd> [sub] <data> FD */
@@ -1660,6 +1746,9 @@ static void civ_frame(const uint8_t *f, size_t n, uint32_t t)
         if (bn >= 2 && b[0] == 0x00) {
             bool on = b[1] == 0x01;
             ptt_out_t o;
+#if !VFO_BT_RADIO
+            if (!lan_ptt_report(on, t)) return;
+#endif
             if (on != S.tx) ESP_LOGI(TAG, "radio reports %s", on ? "TX" : "RX");
             S.tx = on;
 #if VFO_BT_RADIO
@@ -1836,10 +1925,16 @@ static void set_close_reason(const char *why)
     taskEXIT_CRITICAL(&S_LOCK);
 }
 
-/* The polite way out: the modulation inputs put back, CI-V closed, the token
- * dropped, each stream told. */
+/* The polite way out: the radio unkeyed, the modulation inputs put back, CI-V
+ * closed, the token dropped, each stream told. */
 static void goodbye(void)
 {
+    /* Keyed, the unkey goes well ahead: the goodbyes are other streams', and a
+     * radio that read one first would have closed CI-V on it. */
+    if (lan_keyed()) {
+        CIV(0x1C, 0x00, 0x00);
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
     /* No time to read them back: their record stays, and the next session
      * finds them back, or puts them back. */
     if (C.modin_switched) {
@@ -2604,7 +2699,12 @@ static void poll_civ(uint32_t t)
         }
     } else {
         if (t - C.t_poll_s >= 100) { CIV(0x15, 0x02); C.t_poll_s = t; }
-        if (t - C.t_poll_ptt >= 1000 && !model_now()->rx_only) { CIV(0x1C, 0x00); C.t_poll_ptt = t; }
+#if VFO_BT_RADIO
+        const uint32_t ask_ptt = 1000;
+#else
+        const uint32_t ask_ptt = lan_keyed() ? 150 : 1000;   /* until its RX is heard */
+#endif
+        if (t - C.t_poll_ptt >= ask_ptt && !model_now()->rx_only) { CIV(0x1C, 0x00); C.t_poll_ptt = t; }
         /* What the operator may change on the radio itself. The preamp is
          * kept per band, so this is also how a band change shows. One
          * question at a time, round about every 2 s: asked all at once, an
@@ -2913,10 +3013,11 @@ static void icom_task(void *arg)
         stream_tick(&s_civ, t);
         stream_tick(&s_aud, t);
 
-        /* Liveness: the radio pings us every half second on control. */
+        /* Liveness: the radio pings us every half second on control. Keyed, it
+         * is told all the same: it may hear the knob still. */
         if (t - s_ctl.t_rx > ALIVE_MS) {
-            session_end(false, S.link == RADIO_LINK_CONNECTING ? "radio not answering"
-                                                               : "radio went silent");
+            session_end(lan_keyed() != NULL, S.link == RADIO_LINK_CONNECTING ? "radio not answering"
+                                                                             : "radio went silent");
             continue;
         }
         /* Waking the radio has its own deadline (power_step), and a CI-V
@@ -3552,6 +3653,9 @@ void radio_get_status(radio_status_t *o)
     o->n_rx       = m->n_rx;
     o->rx         = S.rx;
     if (m->n_rx > 1 && S.rx) strlcpy(o->tx_why, "SUB: RX ONLY", sizeof o->tx_why);
+#if !VFO_BT_RADIO
+    else if (!lan_key_room()) strlcpy(o->tx_why, "OTHERS KEYED", sizeof o->tx_why);
+#endif
     o->n_ant      = m->n_ant;
     o->has_rx_ant = m->rx_ant;
     o->ant        = S.ant;

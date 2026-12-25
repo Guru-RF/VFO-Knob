@@ -87,7 +87,10 @@ Ticked once the knob has worked with the radio itself, not only built for it.
 - [ ] IC-7760
 - [x] IC-9700 — 2 m, 70 cm and 23 cm, each band's power in its own watts
 - [x] IC-R8600 — a receiver: no PTT; its three antennas on the swipe
-- [ ] IC-7300 MK2
+- [x] IC-7300 MK2 — receiving and tuning, on S53ZO's (v1.37.0, 2026-12-23):
+      fifteen minutes of clear audio, back after a reconnect. Its PTT and
+      transmit audio only against `tools/mock_icom.py` so far: to be tried on
+      the radio
 
 **Yaesu**, through the YAESU SCU-LAN10 interface, which these need:
 - [ ] FT-710
