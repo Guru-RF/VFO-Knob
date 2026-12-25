@@ -182,8 +182,19 @@ own terms apply.
 Open Waters says it cannot promise that every ship or every stretch of sea
 is covered, and that from 1 January 2027 it loses AISHub and aisstream.io:
 how many ships the radar shows depends on the receivers near your middle.
-It is free for non-commercial use within its limits; commercial use needs
-one of its plans, contributor access or its permission — see
+
+An AIS-catcher receiver of yours can be one of them, if you want it to.
+AIS-catcher sends what it hears to Open Waters as one more output of its
+own, beside the `-N 8100` the knob reads: the receiver does the sharing,
+and the knob forwards nothing, whichever source it takes its ships from.
+Add the output to the command your receiver already runs, as
+[Open Waters' AIS-catcher instructions](https://openwaters.io/ais/ais-catcher/)
+show: plain UDP needs nothing more, and MQTT or HTTP a station's token from
+a free Open Waters account, which is not the knob's. It needs no other
+hardware, and the radar works the same either way.
+
+Open Waters is free for non-commercial use within its limits; commercial
+use needs one of its plans, contributor access or its permission — see
 [its terms](https://openwaters.io/terms/).
 
 The knob keeps one connection open, its box a little wider than the radar's
