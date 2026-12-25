@@ -45,6 +45,20 @@ VER="${1:-}"
 PUSH="${2:-}"
 RADIO="${RADIO:-aethersdr}"
 [[ "$RADIO" =~ ^[a-z0-9]+$ ]] || { echo "RADIO must be [a-z0-9]" >&2; exit 1; }
+
+# The firmwares no longer made. What was published of them stays on the
+# firmware branch as it is, manifests and images: a knob that still runs one
+# reads its own channel's manifest, and finds itself up to date there. But
+# they are in no list, are never released again, and their names -- and what
+# those make of a file's name on the SD card -- never become another radio's.
+# Said here, before a build or the key is so much as looked for.
+RETIRED="tailchaser tctag"
+for r in $RETIRED; do
+    [ "$RADIO" != "$r" ] || {
+        echo "$RADIO is retired (RETIRED, tools/release.sh): no longer built, nor released" >&2
+        exit 1; }
+done
+
 # build_usbnet has always been the AetherSDR firmware's; any other radio's
 # gets a directory of its own, or its configuration would be the last one's,
 # and its own overlay: sdkconfig.usbnet is the USB build, which a radio reached
@@ -70,12 +84,19 @@ fi
 NAMES='{"aethersdr": "AetherSDR", "icom": "Icom", "icombt": "Icom Bluetooth", "openx6x00": "OpenX6X00", "openx6bt": "OpenX6X00 Bluetooth", "multiflex": "FlexRadio", "k4": "Elecraft K4", "jupitersdr": "JupiterSDR", "ubersdr": "UberSDR",
         "kiwi": "Kiwi888", "owrx": "OpenWebRX", "websdr": "WebSDR", "svxconnect": "SVXConnect",
         "phone": "Telephone", "epibeam": "EpiBeam", "adsb": "ADS-B Radar", "ais": "AIS Radar", "clock": "Clock",
-        "weather": "Weather", "wifitest": "WiFi Test", "tailchaser": "TailChaser",
-        "tctag": "TailChaser Tag",
+        "weather": "Weather", "wifitest": "WiFi Test",
         "setup": "Setup"}'
 # ...and those of them stamped BETA on the setup firmware's dial (its
 # index.json entry's "beta": true), until they have been tried enough.
-BETA='["epibeam", "jupitersdr", "openx6bt", "icombt", "tctag", "ais"]'
+BETA='["epibeam", "jupitersdr", "openx6bt", "icombt", "ais"]'
+# A retired one back in either would be back on every knob's dial with the
+# next release, whichever radio's: its manifest is still there to be listed.
+python3 - "$NAMES" "$BETA" $RETIRED <<'PY'
+import json, sys
+back = sorted(set(sys.argv[3:]) & (set(json.loads(sys.argv[1])) | set(json.loads(sys.argv[2]))))
+if back:
+    sys.exit(f"{', '.join(back)}: in NAMES or BETA, and RETIRED (tools/release.sh) -- take it out of one of them")
+PY
 if [ "$RADIO" != companion ] &&
    ! python3 -c 'import json, sys; sys.exit(sys.argv[2] not in json.loads(sys.argv[1]))' "$NAMES" "$RADIO"; then
     echo "$RADIO has no name in NAMES (tools/release.sh): the setup firmware would never offer it" >&2
@@ -447,12 +468,13 @@ fi
 # firmware offers. Read from the server, not built in, so a setup firmware
 # made before a radio's first release still offers it. Rebuilt from the
 # manifests on the branch; a new radio gets its name in NAMES, at the top.
-python3 - "$TMP/wt/firmware" "$NAMES" "$BETA" <<'PY'
+python3 - "$TMP/wt/firmware" "$NAMES" "$BETA" $RETIRED <<'PY'
 import glob, json, os, re, sys
 root = sys.argv[1]
 # NAMES above: "firmwares" holds these and no others, in its order.
 NAMES = json.loads(sys.argv[2])
 BETA = set(json.loads(sys.argv[3]))
+RETIRED = sys.argv[4:]
 if not BETA <= set(NAMES):
     sys.exit(f"BETA names {sorted(BETA - set(NAMES))}, which NAMES has not")
 order = list(NAMES)
@@ -467,6 +489,8 @@ for m in sorted(glob.glob(os.path.join(root, "*", "manifest.json"))):
     elif d in NAMES:
         index["firmwares"].append({"radio": d, "name": NAMES[d], "version": man["version"],
                                    **({"beta": True} if d in BETA else {})})
+    elif d in RETIRED:
+        print(f"firmware/{d}/ is retired: its files stay as they are, in no list", file=sys.stderr)
     else:
         print(f"WARNING: firmware/{d}/ has no name in NAMES (tools/release.sh): left out of the "
               f"setup firmware's list", file=sys.stderr)
@@ -476,7 +500,7 @@ index["firmwares"].sort(key=lambda f: order.index(f["radio"]))
 # keeps a key in 16 bytes. A key that breaks either would take another
 # firmware's place on the card, or be cut.
 codes = {"INDEX": "the card's INDEX.JSN"}
-for r in list(NAMES) + ["companion"]:
+for r in list(NAMES) + ["companion"] + RETIRED:
     if not re.fullmatch(r"[a-z0-9]{1,15}", r):
         sys.exit(f"'{r}' in NAMES: a key is 1 to 15 lowercase letters and digits")
     code = re.sub(r"[^a-z0-9]", "", r)[:8].upper()
