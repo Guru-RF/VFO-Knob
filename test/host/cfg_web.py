@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 """Two settings that are the network Icom's alone -- the IC-9700's uplink in
 satellite mode (GitHub #18, "sattrk") and FM and AM's channel step (GitHub
-#34, "chstep") -- on the configuration page and in /api/config of three
-firmwares: the knob's own webcfg.c and index.html as svxconnect, icom and
-icombt compile them (svx_web_host, icom_web_host, icombt_web_host:
-cfg_web_host.c). The rows are asked of the browser's layout, not of their
+#34, "chstep") -- on the configuration page and in /api/config of SVXConnect, both OpenX6X00
+transports and both Icom transports (cfg_web_host.c, webcfg.c and index.html).
+The rows are asked of the browser's layout, not of their
 hidden attribute: a row with the page's .grid class is laid out by that
 rule whatever the attribute says, unless the stylesheet says otherwise.
 
-  api    svxconnect and icombt: neither setting in /api/config or
+  api    all but icom: neither setting in /api/config or
          /api/status; one written is ignored -- answered 200 as any setting
          a firmware has not, the settings beside it kept, net_prov never
          called. icom: both there, 0 until set; set, read back; the uplink
          clamped to its three, a step that is no channel's left as it was.
-  page   svxconnect and icombt: no row and no note for either, before the
+  page   all but icom: no row and no note for either, before the
          knob's settings arrive, after, and read again; a save sends
          neither. icom: none before the settings arrive; then both rows and
          their notes, their choices and defaults as they were; chosen, saved
          and read again, on the page and on the knob; a save with nothing
          chosen sends the uplink as it is and no step.
 
-  cfg_web.py --svx BIN --icom BIN --icombt BIN [--chromium PATH]
+  cfg_web.py --svx BIN --icom BIN --icombt BIN --openx6bt BIN --openx6x00 BIN
+             [--chromium PATH]
              [--only api,page] [--shots DIR] [-v]
 
 --shots DIR: a picture of each page (PNG), for a person to look at.
@@ -76,7 +76,15 @@ class Boot:
 
     def __enter__(self):
         self.dir = tempfile.mkdtemp(prefix="cfg-web-")
-        self.k = fw.Knob(os.path.join(self.dir, "nvs"), host=self.host)
+        self.k = fw.Knob(os.path.join(self.dir, "nvs"), host=self.host, choose=False)
+        # The HTTP shim announces its socket before webcfg registers /api/config.
+        deadline = time.monotonic() + 10
+        while "@CFG_READY" not in self.k.lines:
+            if time.monotonic() >= deadline:
+                self.__exit__()
+                raise RuntimeError("webcfg did not finish registering its handlers")
+            time.sleep(0.01)
+        self.k.choose()
         return self.k
 
     def __exit__(self, *exc):
@@ -89,7 +97,8 @@ def said(k, what):
 
 
 def firmwares():
-    return (("svxconnect", ARGS.svx), ("icombt", ARGS.icombt))
+    return (("svxconnect", ARGS.svx), ("icombt", ARGS.icombt),
+            ("openx6bt", ARGS.openx6bt), ("openx6x00", ARGS.openx6x00))
 
 
 # ------------------------------------------------------------------ the API
@@ -163,6 +172,9 @@ def first_paint(b, name):
     the browser, the markup and the stylesheet alone."""
     b.cdp.send("Network.setBlockedURLs", urls=["*/api/config*"])
     ok = b.go("/config", "document.readyState==='complete'&&typeof $==='function'&&!!$('chsteprow')")
+    # Check layout as soon as the document loads and again with the request failed.
+    initial = b.js(SHOWN)
+    check(not any(initial.values()), f"{name}: no rows or notes on first load ({initial})")
     s = settle(b, 1.0)
     check(ok and b.js("typeof RADIO!=='undefined'&&RADIO===''"), f"{name}: the page with its settings not arrived")
     check(not any(s.values()), f"{name}: ...no row, no note for either ({s})")
@@ -186,6 +198,9 @@ def page_without(name, host):
             check(b.go("/config", READY % name), f"{name}: the page, its settings read")
             s = settle(b)
             check(not any(s.values()), f"{name}: ...no row, no note for either ({s})")
+            if name in ("openx6bt", "openx6x00"):
+                bluetooth = b.js("$('obsec').getClientRects().length > 0")
+                check(bluetooth == (name == "openx6bt"), f"{name}: Bluetooth section matches the transport")
             shot(b, f"{name}-2-settings-read")
             time.sleep(3)                      # the status asked again, as it is every 2 s
             s = b.js(SHOWN)
@@ -270,6 +285,8 @@ def main():
     ap.add_argument("--svx", required=True)
     ap.add_argument("--icom", required=True)
     ap.add_argument("--icombt", required=True)
+    ap.add_argument("--openx6bt", required=True)
+    ap.add_argument("--openx6x00", required=True)
     ap.add_argument("--chromium", default=shutil.which("chromium") or shutil.which("chromium-browser")
                     or shutil.which("google-chrome") or "")
     ap.add_argument("--only", default="")
