@@ -131,19 +131,8 @@ bool net_prov_take_once(const char *key) { (void)key; return false; }
 
 /* ------------------------------------------------- OTA: none here */
 
-#if VFO_RADIO_ICOM && VFO_BT_RADIO          /* cfg_web_host's three */
-const char *ota_radio(void) { return "icombt"; }
-#elif VFO_RADIO_ICOM
-const char *ota_radio(void) { return "icom"; }
-#elif VFO_RADIO_SVXCONNECT
-const char *ota_radio(void) { return "svxconnect"; }
-#elif VFO_RADIO_WEBSDR
-const char *ota_radio(void) { return "websdr"; }
-#elif VFO_RADIO_MULTIFLEX
-const char *ota_radio(void) { return "multiflex"; }
-#else
-const char *ota_radio(void) { return "owrx"; }
-#endif
+/* As on the knob, the channel is the suffix of the project name. */
+const char *ota_radio(void) { return esp_app_get_description()->project_name + strlen("vfo-knob-"); }
 const char *ota_root_url(void) { return ""; }
 const char *ota_base_url(void) { return ""; }
 bool ota_busy(void) { return false; }
@@ -253,7 +242,11 @@ void audio_out_set_jack_level(uint8_t db) { (void)db; }
 
 const esp_app_desc_t *esp_app_get_description(void)
 {
-#if VFO_RADIO_ICOM && VFO_BT_RADIO
+#if VFO_RADIO_OPENX6X00 && VFO_BT_RADIO
+    static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-openx6bt",
+#elif VFO_RADIO_OPENX6X00
+    static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-openx6x00",
+#elif VFO_RADIO_ICOM && VFO_BT_RADIO
     static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-icombt",
 #elif VFO_RADIO_ICOM
     static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-icom",

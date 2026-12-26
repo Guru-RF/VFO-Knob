@@ -1,12 +1,9 @@
 /* The configuration page of a firmware with no endpoints of its own to
  * test, on the PC: components/webcfg as that firmware compiles it, on
  * shim/shim_httpd.c, with the knob's pages embedded as the firmware embeds
- * them. Built three times (CMakeLists.txt), for the settings a page must
- * show on one firmware and not on another (cfg_web.py): as svxconnect
- * (VFO_RADIO_SVXCONNECT), as icom (VFO_RADIO_ICOM) and as icombt
- * (VFO_RADIO_ICOM and VFO_BT_RADIO, as the firmware's CMakeLists.txt has
- * it). All but the web SDR beside the Icom (VFO_HAS_SDR) and the reflector's
- * own endpoints (/api/svx: the page asks, and goes on without an answer).
+ * them. Built for SVXConnect and for both transports of Icom and
+ * OpenX6X00 (cfg_web.py). All but the web SDR beside the Icom
+ * (VFO_HAS_SDR) and the reflector's own endpoints (/api/svx).
  *
  * No radio: radio.h as a knob with no link has it. The rest of the knob is
  * web_stubs.c's; the settings are the shim's NVS file, as kvstore keeps
@@ -106,6 +103,7 @@ int main(int argc, char **argv)
                 fprintf(stderr, "cfg_web_host: no web server\n");
                 return 2;
             }
+            shim_say("@CFG_READY");  /* @WEB precedes URI registration. */
         } else if (!strcmp(argv[i], "serve")) {
             char line[64];
             while (fgets(line, sizeof line, stdin)) {}
