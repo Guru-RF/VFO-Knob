@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-weather",
-  "version": "1.35.0",
-  "file": "vfo-knob-weather-1.35.0.bin",
-  "sha256": "85c0718a95e656ba0a16f7e2966c8f812e95cebf0a4d38898033b60aafe86dfe",
+  "version": "1.37.5",
+  "file": "vfo-knob-weather-1.37.5.bin",
+  "sha256": "c0d2fad48a0e30e07477b72970d5373c8a79efe120817ae273d36afabc722525",
   "size": 2232320
 }
