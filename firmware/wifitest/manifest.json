@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-wifitest",
-  "version": "1.35.0",
-  "file": "vfo-knob-wifitest-1.35.0.bin",
-  "sha256": "91b8363735ccb78f9f9c982e3fdabe59dceca96c9db21b7d0746ad9273bae0e3",
+  "version": "1.37.5",
+  "file": "vfo-knob-wifitest-1.37.5.bin",
+  "sha256": "5544842e349e6e834caeef3b35d7f726f434020b0c00ecde029e637be3485db0",
   "size": 2232320
 }
