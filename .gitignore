@@ -36,3 +36,6 @@ docs/marketing/
 
 # Claude Code instructions: local only, never committed.
 CLAUDE.md
+
+# Local board schematics
+schematic/
