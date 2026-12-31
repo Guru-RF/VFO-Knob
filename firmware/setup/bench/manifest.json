@@ -1,6 +1,6 @@
 {
   "project": "vfo-knob-setup",
-  "release": "1.37.4",
+  "release": "1.37.6",
   "chip": "esp32s3",
   "flash": {
     "mode": "dio",
@@ -12,7 +12,7 @@
   "files": {
     "bootloader.bin": {
       "offset": "0x0",
-      "sha256": "934c2c753b35a688b834c42ab72453b2e137e5a7d1f6dea26a595584ad8bc01d",
+      "sha256": "ea434debc978b3b1d435fe5f357f81bc314b03aa6a31721cd9d3017d7ecc17f9",
       "size": 22416
     },
     "partition-table.bin": {
