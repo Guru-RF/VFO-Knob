@@ -20,8 +20,8 @@
  *
  * Only what a knob does is here: tune, mode, passband, AGC, RF gain, RIT,
  * the DSP switches, the S-meter and the transmit meters, PTT and a tune
- * carrier. The panadapter is never asked for, and what comes of it is
- * skipped. Of the sub receiver only whether it is on (SB) is here, for the
+ * carrier. The main panadapter shares the remote stream with CAT and
+ * audio. Of the sub receiver only whether it is on (SB) is here, for the
  * ears; its frequency and controls, memories, the antenna tuner and the
  * antennas are not.
  *
@@ -57,6 +57,9 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "k4_parse.h"
+#if VFO_HAS_PAN
+#include "k4_pan.h"
+#endif
 #include "k4_sha.h"
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
@@ -454,6 +457,25 @@ static void on_cat(const uint8_t *p, size_t n, uint32_t t)
     while (k4_cat_next(p, n, &pos, c, sizeof c)) on_cat_cmd(c, t);
 }
 
+#if VFO_HAS_PAN
+/* The K4 multiplexes PAN with CAT and audio. Classic skips these payloads
+ * in the framer without retaining them or freezing the radio's display. */
+static uint8_t *pan_storage(size_t n)
+{
+    static uint8_t *buf;
+    static size_t capacity;
+    if (!pan_wanted() || S.tx || S.ptt.state != PTT_IDLE ||
+        n <= K4_PAN_HEADER || n > K4_PAN_HEADER + UINT16_MAX) return NULL;
+    if (n > capacity) {
+        uint8_t *larger = heap_caps_realloc(buf, n, MALLOC_CAP_SPIRAM);
+        if (!larger) return NULL;
+        buf = larger;
+        capacity = n;
+    }
+    return buf;
+}
+#endif
+
 static void on_frame(void *ctx, const uint8_t *p, size_t n)
 {
     (void)ctx;
@@ -462,6 +484,11 @@ static void on_frame(void *ctx, const uint8_t *p, size_t n)
     C.got_any = true;
     if (p[0] == K4_PAY_CAT) {
         on_cat(p, n, t);
+#if VFO_HAS_PAN
+    } else if (p[0] == K4_PAY_PAN && pan_wanted() && !S.tx) {
+        pan_samples_t row;
+        if (k4_pan_decode(&row, p, n)) pan_submit(&row, S.f_committed, t);
+#endif
     } else if (p[0] == K4_PAY_AUDIO) {
         k4_audio_t a;
         EXT_RAM_BSS_ATTR static uint8_t item[1 + RX_OPUS_MAX];
@@ -484,7 +511,6 @@ static void on_frame(void *ctx, const uint8_t *p, size_t n)
         memcpy(item + 1, a.data, a.n);
         if (!s_rxq || xRingbufferSend(s_rxq, item, 1 + a.n, 0) != pdTRUE) S.rx_lost++;
     }
-    /* Anything else -- the panadapter -- is not asked for, and not read. */
 }
 
 /* ------------------------------------------------------------------- PTT */
@@ -879,6 +905,9 @@ static bool session_begin(uint32_t t)
     }
     C.fd = fd;
     k4_framer_init(&C.fr);
+#if VFO_HAS_PAN
+    C.fr.pan_storage = pan_storage;
+#endif
     C.got_any = C.seeded = false;
     C.pings_out = 0;
     C.t_session = C.t_ping = C.t_pong = C.t_smeter = C.t_poll_if = C.t_last_rx = now_ms();

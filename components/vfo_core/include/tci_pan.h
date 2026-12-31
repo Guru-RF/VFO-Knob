@@ -25,4 +25,16 @@ static inline bool pan_decode(pan_line_t *line, const uint8_t *p, size_t n)
 }
 
 void pan_request(bool on);
+// A NULL destination checks for a complete row without consuming it.
 bool pan_read(pan_line_t *line, int64_t *dds);
+
+/* openx6bt also defines VFO_RADIO_OPENX6X00. Only WiFi carries type 4. */
+#define TCI_SPECTRUM_EVENT (VFO_RADIO_AETHERSDR || (VFO_RADIO_OPENX6X00 && VFO_HAS_PAN && !VFO_BT_RADIO))
+
+#if VFO_HAS_PAN && (VFO_RADIO_ICOM || VFO_RADIO_MULTIFLEX)
+bool pan_available(void);
+#elif VFO_RADIO_K4 || VFO_RADIO_THETISSDR || TCI_SPECTRUM_EVENT
+static inline bool pan_available(void) { return true; }
+#else
+static inline bool pan_available(void) { return false; }
+#endif

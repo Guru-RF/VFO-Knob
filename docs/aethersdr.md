@@ -10,6 +10,13 @@ the knob for its PTT. Its face wears AetherSDR's dark theme.
 The pictures are the knob's own screens, drawn from the firmware's texts and
 layout (`tools/mkdocs.py`); the orange marks are what your hand does.
 
+Tap the S-meter to cycle through Classic, Combined (with PTT) and Panorama
+(larger plot, no touch PTT). The knob asks for AetherSDR’s type 4 waterfall
+rows with `spectrum_event:on` and keeps the dial in place until a row arrives.
+Hold the plot and turn the dial to adjust the span within the received range.
+The configuration page saves a default span and per-band overrides.
+Classic stops the stream with `spectrum_event:off`.
+
 ## Two ways to connect
 
 - **The USB-C cable (preferred).** Plugged into the computer running

@@ -24,6 +24,14 @@ does not read their memories; see [Not yet tried](#not-yet-tried).
 The pictures are the knob's own screens, drawn from the firmware's texts and
 layout (`tools/mkdocs.py`); the orange marks are what your hand does.
 
+On WiFi or LAN, the IC-705, IC-7300MK2, IC-7610, IC-7760, IC-9700, IC-905
+and IC-R8600 can supply CI-V scope rows. Tap the S-meter to cycle through
+Classic (stops scope output), Combined (keeps touch PTT where available) and Panorama
+(no touch PTT). Hold the plot to crop the radio’s span with the dial, or
+set a default and band overrides under **Spectrum & waterfall**. The scope
+reports relative levels, so the colour scale is uncalibrated. Unlisted
+models and Bluetooth keep the original dial.
+
 ## Before you start: the radio
 
 The knob logs in to the radio as one of its network users, as RS-BA1, RS-R8600

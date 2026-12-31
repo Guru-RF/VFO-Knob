@@ -69,6 +69,11 @@
 #include "esp_tls.h"
 #include "flex_mic_web.h"
 #include "flex_parse.h"
+#if VFO_HAS_PAN
+#include "flex_pan.h"
+#include "spectrum_cfg.h"
+#include <stdatomic.h>
+#endif
 #include "smartlink.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -127,7 +132,7 @@ static const char *TAG = "flex";
 
 /* VITA-49 packet class codes (the low half of the class id's second word). */
 #define PCC_METER      0x8002
-#define PCC_FFT        0x8003        /* the hidden panadapter's bins... */
+#define PCC_FFT        0x8003        /* the panadapter's bins... */
 #define PCC_WFALL      0x8004        /* ...and its waterfall's tiles */
 #define PCC_OPUS       0x8005
 
@@ -265,6 +270,11 @@ EXT_RAM_BSS_ATTR static struct {
     uint32_t   rx_stream, tx_stream;
     bool       creating, streams_asked, tx_claimed;
     bool       pan_tamed, wf_tamed;
+#if VFO_HAS_PAN
+    flex_fft_t *fft;
+    pan_samples_t display;
+    int        fps;
+#endif
     uint32_t   t_session, t_listed, t_ping, t_pong, t_retry;
     uint8_t    pings_out;
     uint32_t   backoff_ms;
@@ -564,6 +574,11 @@ static void on_meters(const uint8_t *p, size_t n, uint32_t t)
 
 /* ------------------------------------------------------------------ UDP */
 
+#if VFO_HAS_PAN
+static atomic_bool own_pan;
+bool pan_available(void) { return atomic_load(&own_pan); }
+#endif
+
 static void on_udp(const uint8_t *p, int n, uint32_t t)
 {
     if (C.udp_last && t - C.udp_last > C.udp_gap_max) C.udp_gap_max = t - C.udp_last;
@@ -590,6 +605,16 @@ static void on_udp(const uint8_t *p, int n, uint32_t t)
 
     if (pcc == PCC_METER) {
         on_meters(pay, pn, t);
+#if VFO_HAS_PAN
+    } else if (pcc == PCC_FFT && (type == 1 || type == 3) && sid == C.pan &&
+               C.own && C.fps > 0 && pan_wanted() && !S.tx && S.ptt.state == PTT_IDLE &&
+               C.display.center && C.display.span) {
+        if (!C.fft) C.fft = heap_caps_calloc(1, sizeof *C.fft, MALLOC_CAP_SPIRAM);
+        if (C.fft && flex_fft_add(C.fft, pay, pn)) {
+            C.display.bins = C.fft->bins;
+            pan_submit(&C.display, S.f_committed, t);
+        }
+#endif
     } else if (pcc == PCC_OPUS && sid == C.rx_stream && pn <= OPUS_MAX && s_rxq) {
         uint8_t item[1 + OPUS_MAX];
         item[0] = (w0 >> 16) & 0xF;                   /* the packet count, for losses */
@@ -600,7 +625,7 @@ static void on_udp(const uint8_t *p, int n, uint32_t t)
         if (xRingbufferSend(s_rxq, item, 1 + pn, 0) != pdTRUE) S.rx_lost++;
         return;                                       /* counted as audio */
     }
-    /* The meters, and the rest -- the hidden panadapter's FFT and waterfall,
+    /* The meters, and the rest -- the panadapter's FFT and waterfall,
      * which tame_pan turns down -- counted by class for the 10 s report. */
     const int k = pcc == PCC_METER ? 0 : pcc == PCC_FFT ? 1 : pcc == PCC_WFALL ? 2 : 3;
     C.udp_n[k]++;
@@ -1013,6 +1038,16 @@ static void on_pan_status(uint32_t id, const char *line)
         if (id == C.pan) xvtr_now_set(xv);
     }
     if (id != C.pan) return;
+#if VFO_HAS_PAN
+    /* Status updates are incremental. Never infer the frequency axis
+     * from the slice: it need not be at the panadapter's centre. */
+    int64_t hz;
+    if (kv_mhz(line, "center", &hz)) C.display.center = hz > 0 && hz <= 100000000000LL ? hz : 0;
+    if (kv_mhz(line, "bandwidth", &hz)) C.display.span = hz > 0 && hz <= INT32_MAX ? hz : 0;
+    long db;
+    if (kv_long(line, "min_dbm", &db) && db >= -200 && db <= 200) C.display.low = db;
+    if (kv_long(line, "max_dbm", &db) && db >= -200 && db <= 200) C.display.high = db;
+#endif
     uint32_t wf;
     if (kv_hex(line, "waterfall", &wf) && wf) C.waterfall = wf;
     long g;
@@ -1799,6 +1834,12 @@ static void session_end(const char *why, bool polite)
     C.udp_last = 0;                                   /* the next session's first is no gap */
     C.greeted = C.registered = C.listed = C.creating = C.streams_asked = C.tx_claimed = false;
     C.pan_tamed = C.wf_tamed = false;
+#if VFO_HAS_PAN
+    atomic_store(&own_pan, false);
+    C.display = (pan_samples_t){0};
+    C.fps = 0;
+    if (C.fft) C.fft->started = false;
+#endif
     C.tx_mic_sel[0] = 0;
     C.tx_rfpower = C.tx_tunepower = -1;
     /* Who is on the radio is listed afresh; what we chose to be is kept. */
@@ -2016,8 +2057,8 @@ static void setup_step(uint32_t t)
     C.creating = true;
 }
 
-/* Our panadapter is only there because a slice needs one: nobody sees it,
- * so it may send as little as the radio allows. */
+/* Only change our own panadapter. The dial for another station never
+ * changes its geometry, levels or stream rate. */
 static void tame_pan(void)
 {
     if (!C.pan_tamed && C.pan) {
@@ -2025,9 +2066,38 @@ static void tame_pan(void)
         cmd(P_RFGAIN_INFO, "display pan rfgain_info 0x%08lX", (unsigned long)C.pan);
         /* A station we dial for keeps its panadapter as its operator set it. */
         if (!C.own) return;
-        cmd(P_NONE, "display pan set 0x%08lX xpixels=50 ypixels=20", (unsigned long)C.pan);
-        cmd(P_NONE, "display pan set 0x%08lX fps=1", (unsigned long)C.pan);
+#if VFO_HAS_PAN
+        atomic_store(&own_pan, true);
+        C.fps = -1;
+        C.display.count = FLEX_BINS;
+        C.display.scale = 255;
+#endif
     }
+#if VFO_HAS_PAN
+    if (C.own && C.pan) {
+        int fps = 0;
+        if (pan_wanted() && !S.tx && S.ptt.state == PTT_IDLE) {
+            spectrum_cfg_t cfg;
+            spectrum_read(&cfg);
+            fps = cfg.v[SP_FPS];
+        }
+        if (fps != C.fps) {
+            if (fps && C.fps <= 0) {
+                cmd(P_NONE, "display pan set 0x%08lX xpixels=%d ypixels=256",
+                    (unsigned long)C.pan, FLEX_BINS);
+                if (C.display.high <= C.display.low) {
+                    cmd(P_NONE, "display pan set 0x%08lX min_dbm=-140 max_dbm=-20",
+                        (unsigned long)C.pan);
+                    C.display.low = -140;
+                    C.display.high = -20;
+                }
+            }
+            cmd(P_NONE, "display pan set 0x%08lX fps=%d", (unsigned long)C.pan, fps);
+            C.fps = fps;
+            if (C.fft) C.fft->started = false;
+        }
+    }
+#endif
     if (!C.wf_tamed && C.waterfall && C.own) {
         C.wf_tamed = true;
         cmd(P_NONE, "display panafall set 0x%08lX line_duration=1", (unsigned long)C.waterfall);

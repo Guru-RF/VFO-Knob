@@ -59,6 +59,8 @@
 #if VFO_BT_RADIO
 #include "bt_link.h"
 #include "civ_link.h"
+#elif VFO_HAS_PAN
+#include "icom_pan.h"
 #endif
 
 static const char *TAG = "icom";
@@ -204,6 +206,9 @@ static struct {
     uint16_t   auth_seq, tokreq, civ_seqb, aud_seqb;
     uint32_t   token;
     bool       authed, streaming, civ_open;
+#if VFO_HAS_PAN
+    bool       scope_on;
+#endif
     uint8_t    guid[16], mac[6];
     uint16_t   commoncap;
     char       radio_name[32];
@@ -1009,6 +1014,18 @@ static const model_t *model_now(void)
     return m ? m : &MODEL_OTHER;
 }
 
+#if VFO_HAS_PAN
+bool pan_available(void) { return scope_bins(model_now()->name) != 0; }
+
+static void scope_output(bool on)
+{
+    if (on == C.scope_on) return;
+    if (on) CIV(0x27, 0x10, 1);          /* show the scope before enabling its output */
+    CIV(0x27, 0x11, on ? 1 : 0);         /* leave the front panel running on exit */
+    C.scope_on = on;
+}
+#endif
+
 /* RF power's full scale on the band the radio is on, in watts. */
 static float po_w_at(const model_t *m, int64_t f)
 {
@@ -1610,6 +1627,19 @@ static void civ_frame(const uint8_t *f, size_t n, uint32_t t)
     const uint8_t  cmd = f[4];
     const uint8_t *b   = f + 5;
     const size_t   bn  = n - 6;
+#if VFO_HAS_PAN
+    /* Unsolicited LAN rows do not answer an outstanding CI-V command,
+     * or count as proof that the radio is answering control requests. */
+    if (cmd == 0x27 && bn && b[0] == 0x00) {
+        const model_t *m = model_now();
+        pan_samples_t row;
+        if (C.scope_on && pan_wanted() && !S.tx && S.ptt.state == PTT_IDLE &&
+            icom_pan_decode(&row, b + 1, bn - 1, scope_bins(m->name),
+                            scope_rx(m->name, m->n_rx, S.rx), m->freq6 && S.f_committed >= 10000000000LL))
+            pan_submit(&row, S.f_committed, t);
+        return;
+    }
+#endif
     C.t_civ_rx = t;
     uint8_t asked = 0, asked_sub = 0xFF, asked_len = 0;
     uint16_t asked_item = 0;
@@ -1942,6 +1972,9 @@ static void goodbye(void)
         modin_set(model_now()->modin_data, C.modin_d1);
         C.modin_switched = C.modin_restoring = false;
     }
+#if VFO_HAS_PAN
+    scope_output(false);
+#endif
     if (C.civ_open) civ_openclose(false);
     if (C.authed) send_token(0x01);
     control(&s_civ, 0x05, 0);
@@ -1955,6 +1988,9 @@ static void goodbye(void)
 static void session_end(bool polite, const char *why)
 {
     if (polite) goodbye();
+#if VFO_HAS_PAN
+    C.scope_on = false;
+#endif
     stream_close(&s_civ);
     stream_close(&s_aud);
     stream_close(&s_ctl);
@@ -3057,6 +3093,10 @@ static void icom_task(void *arg)
             mem_task(t);
             rx_ant_task();
             modin_step(t);
+#if VFO_HAS_PAN
+            scope_output(C.civ_open && S.link == RADIO_LINK_READY && !S.tx &&
+                         S.ptt.state == PTT_IDLE && pan_wanted() && pan_available());
+#endif
             poll_civ(t);
         }
 

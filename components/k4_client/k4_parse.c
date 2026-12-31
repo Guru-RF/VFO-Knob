@@ -37,35 +37,40 @@ void k4_framer_push(k4_framer_t *f, const uint8_t *data, size_t n, k4_frame_cb c
             f->len = (f->len << 8) | b;
             if (++f->got == 4) {
                 f->got = 0;
+                f->dest = NULL;
                 if (f->len > LEN_CORRUPT) {
                     f->bad++;
                     f->state = S_HUNT;
                     f->m = 0;
                 } else if (f->len == 0) {
+                    f->dest = f->buf;
                     f->state = S_END;
                     f->m = 0;
-                } else if (f->len > K4_FRAME_MAX) {
-                    f->skipped++;
-                    f->state = S_SKIP;
                 } else {
                     f->state = S_BODY;
                 }
             }
             break;
         case S_BODY:
-            f->buf[f->got++] = b;
-            if (f->got == f->len) { f->state = S_END; f->m = 0; }
-            break;
+            if (!f->got) {
+                if (b == K4_PAY_PAN) {
+                    if (f->pan_storage) f->dest = f->pan_storage(f->len);
+                } else if (f->len <= K4_FRAME_MAX) {
+                    f->dest = f->buf;
+                }
+                if (!f->dest) { f->skipped++; f->state = S_SKIP; }
+            }
+            if (f->dest) f->dest[f->got] = b;
+            /* fall through */
         case S_SKIP:
             if (++f->got == f->len) { f->state = S_END; f->m = 0; }
             break;
         case S_END:
             if (b == END[f->m]) {
                 if (++f->m == 4) {
-                    const bool kept = f->len <= K4_FRAME_MAX;
                     f->state = S_HUNT;
                     f->m = 0;
-                    if (kept && cb) cb(ctx, f->buf, f->len);
+                    if (f->dest && cb) cb(ctx, f->dest, f->len);
                 }
             } else {
                 /* Not where the length said it would end: this was no frame.
