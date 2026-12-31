@@ -214,8 +214,8 @@ enum { UI_MEM_OFF = 0, UI_MEM_READING, UI_MEM_READY, UI_MEM_EMPTY };
 enum { UI_ACT_NONE = 0, UI_ACT_TUNE, UI_ACT_ATU, UI_ACT_MEM,
        UI_ACT_NB, UI_ACT_WNB, UI_ACT_NR, UI_ACT_ANF, UI_ACT_APF,
        /* The address card's STANDBY (has_standby): the client asks first */
-       UI_ACT_STANDBY };
-enum { UI_DSP_NB = 1, UI_DSP_NR = 2, UI_DSP_ANF = 4, UI_DSP_APF = 8, UI_DSP_WNB = 16 };
+       UI_ACT_STANDBY, UI_ACT_NR2, UI_ACT_NR3 };
+enum { UI_DSP_NB = 1, UI_DSP_NR = 2, UI_DSP_ANF = 4, UI_DSP_APF = 8, UI_DSP_WNB = 16, UI_DSP_NR2 = 32, UI_DSP_NR3 = 64 };
 /* An item's name, as the menu shows it ("NR"). */
 const char *ui_act_name(uint8_t action);
 

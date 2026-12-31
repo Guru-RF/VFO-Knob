@@ -349,7 +349,7 @@ void radio_set_squelch(uint8_t pct);
  * blanker, noise reduction, the automatic notch, the audio peak filter (CW)
  * and the FlexRadio's wideband blanker. */
 enum { RADIO_DSP_NB = 1, RADIO_DSP_NR = 2, RADIO_DSP_ANF = 4, RADIO_DSP_APF = 8,
-       RADIO_DSP_WNB = 16 };
+       RADIO_DSP_WNB = 16, RADIO_DSP_NR2 = 32, RADIO_DSP_NR3 = 64 };
 void radio_set_dsp(uint8_t which, bool on);
 
 /* A question the client puts to the operator before it can go on -- the

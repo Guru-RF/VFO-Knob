@@ -3112,6 +3112,53 @@ static esp_err_t root_get(httpd_req_t *r)
     return send_page(r, index_html_start, index_html_end);
 }
 
+#if VFO_RADIO_THETISSDR
+#include "spectrum_cfg.h"
+static esp_err_t spectrum_api(httpd_req_t *r)
+{
+    REQUIRE_AUTH(r);
+    spectrum_cfg_t cfg;
+    char buf[512];
+    if (r->method == HTTP_POST) {
+        size_t n = r->content_len;
+        if (!n || n >= sizeof buf || !httpd_req_get_hdr_value_len(r, "X-Knob-Spectrum"))
+            return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Invalid spectrum request");
+        for (size_t i = 0; i < n;) {
+            int got = httpd_req_recv(r, buf + i, n - i);
+            if (got <= 0) return ESP_FAIL;
+            i += got;
+        }
+        buf[n] = 0;
+        char *cur = buf;
+        uint32_t expected = 0;
+        for (int i = -1; i < SP_COUNT; ++i) {
+            char *end;
+            long value = strtol(cur, &end, 10);
+            if (cur == end || (i < 0 ? value <= 0 : (value < INT16_MIN || value > INT16_MAX)) ||
+                (i == SP_COUNT - 1 ? end != buf + n : *end != ','))
+                return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Invalid spectrum values");
+            if (i < 0) expected = (uint32_t)value;
+            else cfg.v[i] = (int16_t)value;
+            cur = end + 1;
+        }
+        if (!spectrum_valid(&cfg)) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Invalid range");
+        if (!spectrum_save(&cfg, expected)) {
+            httpd_resp_set_status(r, "409 Conflict");
+            return httpd_resp_sendstr(r, "Reload spectrum settings");
+        }
+    }
+    uint32_t rev = spectrum_read(&cfg);
+    int len = snprintf(buf, sizeof buf, "{\"rev\":%lu,\"values\":[", (unsigned long)rev);
+    for (int i = 0; i < SP_COUNT; ++i)
+        len += snprintf(buf + len, sizeof buf - len, "%s%d", i ? "," : "", cfg.v[i]);
+    len += snprintf(buf + len, sizeof buf - len, "],\"bands\":[");
+    for (int i = 0; i < PAN_BAND_COUNT; ++i)
+        len += snprintf(buf + len, sizeof buf - len, "%s\"%s\"", i ? "," : "", pan_bands[i].name);
+    snprintf(buf + len, sizeof buf - len, "]}");
+    return send_json(r, buf);
+}
+#endif
+
 esp_err_t webcfg_start(void)
 {
     if (s_srv) return ESP_OK;
@@ -3126,6 +3173,9 @@ esp_err_t webcfg_start(void)
     /* An upload ends in esp_ota_end() checking the RSA signature, on this
      * task: at 4608 that left 448 bytes (measured), and 416 more on the path
      * overflowed it. Internal RAM, because the same task writes flash. */
+#if VFO_RADIO_THETISSDR
+    c.max_uri_handlers += 2;
+#endif
     c.stack_size       = 5632;
     /* Below LVGL and the knob: a page refresh must never cost a detent. */
     c.task_priority    = 3;
@@ -3140,6 +3190,10 @@ esp_err_t webcfg_start(void)
     }
 
     static const httpd_uri_t uris[] = {
+#if VFO_RADIO_THETISSDR
+        { .uri = "/api/spectrum", .method = HTTP_GET, .handler = spectrum_api },
+        { .uri = "/api/spectrum", .method = HTTP_POST, .handler = spectrum_api },
+#endif
         { .uri = "/",            .method = HTTP_GET,  .handler = root_get },
         { .uri = "/api/status",  .method = HTTP_GET,  .handler = status_get },
         { .uri = "/api/config",  .method = HTTP_GET,  .handler = config_get },

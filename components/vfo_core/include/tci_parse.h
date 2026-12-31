@@ -41,6 +41,9 @@ typedef enum {
     TCI_XIT_ENABLE,         /* trx, b0                          */
     TCI_SPLIT_ENABLE,       /* trx, b0                          */
     TCI_LOCK,               /* trx, b0                          */
+#if VFO_RADIO_THETISSDR
+    TCI_VFO_TX, TCI_VFO_LOCK, TCI_TX_FREQUENCY_EX, TCI_RX_NR_ENABLE_EX,
+#endif
     TCI_TX_ENABLE,          /* trx, b0                          */
     TCI_DRIVE,              /* trx, i0                          */
     TCI_TUNE,               /* trx, b0                          */

@@ -178,6 +178,8 @@ static void firmware_line(char *out, size_t cap)
     const char *name = "OpenX6X00 BT";
 #elif VFO_RADIO_OPENX6X00
     const char *name = "OpenX6X00";
+#elif VFO_RADIO_THETISSDR
+    const char *name = "ThetisSDR";
 #elif VFO_RADIO_JUPITERSDR
     const char *name = "JupiterSDR";
 #elif VFO_RADIO_SVXCONNECT
@@ -1056,6 +1058,7 @@ _Static_assert((int)UI_MEM_OFF == (int)RADIO_MEM_OFF &&
 /* ...and the DSP's bits. */
 _Static_assert((int)UI_DSP_NB == (int)RADIO_DSP_NB && (int)UI_DSP_NR == (int)RADIO_DSP_NR &&
                (int)UI_DSP_ANF == (int)RADIO_DSP_ANF && (int)UI_DSP_APF == (int)RADIO_DSP_APF &&
+               (int)UI_DSP_NR2 == (int)RADIO_DSP_NR2 && (int)UI_DSP_NR3 == (int)RADIO_DSP_NR3 &&
                (int)UI_DSP_WNB == (int)RADIO_DSP_WNB, "ui_state_t.dsp_* carry RADIO_DSP_*");
 
 /* The client's question, when it has one (radio_get_choice: the multiflex
@@ -2274,6 +2277,10 @@ static void ui_task(void *arg)
             warn_link = true;
         } else if (st.slice_locked)                  warn = "VFO LOCKED";
 #if !VFO_RX_ONLY
+#if VFO_RADIO_THETISSDR
+        /* Thetis withholds permission for another key during MOX. */
+        else if (st.tx || st.ptt_state != PTT_IDLE) { }
+#endif
         else if (!st.rx_only && !(st.permit & PERMIT_TX_ENABLE)) warn = "TX DISABLED";
 #endif
 
@@ -3134,6 +3141,7 @@ static const struct { const char *radio, *name; bool beta; } FIRMWARES[] = {
     { "websdr",     "WebSDR",     false },
     { "openx6x00",  "OpenX6X00",  false },
     { "jupitersdr", "JupiterSDR", true  },
+    { "thetissdr",  "ThetisSDR",  true  },
     { "svxconnect", "SVXConnect", false },
     { "phone",      "Telephone",  false },
     { "epibeam",    "EpiBeam",    true  },

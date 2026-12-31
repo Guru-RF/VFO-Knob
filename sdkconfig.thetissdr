@@ -1,0 +1,3 @@
+# ThetisSDR WiFi / TCI and companion headset
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_MBEDTLS_HARDWARE_AES=n

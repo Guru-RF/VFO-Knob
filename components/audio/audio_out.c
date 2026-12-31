@@ -532,6 +532,15 @@ bool audio_out_feed(const void *frame, size_t len)
     s_stats.sample_rate = h->sample_rate;
     s_stats.channels    = h->channels;
 
+#if VFO_RADIO_THETISSDR
+    // Thetis sends individual samples. I2S and both Bluetooth paths consume L/R pairs.
+    if (h->sample_rate != AUDIO_RATE_HZ || !count ||
+        (h->channels != 1 && h->channels != 2) || count % h->channels ||
+        count > avail / (h->format == TCI_AUDIO_FMT_INT16 ? 2 : 4)) return false;
+    if (h->format == TCI_AUDIO_FMT_INT16)
+        return audio_out_feed_pcm16((const int16_t *)payload, count / h->channels, h->channels);
+#endif
+
     /* Convert into a bounded stack buffer, in chunks. int16 passes straight
      * through; float32 is scaled and saturated. */
     static int16_t tmp[512];
@@ -539,6 +548,10 @@ bool audio_out_feed(const void *frame, size_t len)
 
     while (done < count) {
         size_t chunk = count - done;
+#if VFO_RADIO_THETISSDR
+        if (h->channels == 1 && chunk > sizeof tmp / sizeof tmp[0] / 2)
+            chunk = sizeof tmp / sizeof tmp[0] / 2;
+#endif
         if (chunk > sizeof tmp / sizeof tmp[0]) chunk = sizeof tmp / sizeof tmp[0];
 
         if (h->format == TCI_AUDIO_FMT_INT16) {
@@ -557,9 +570,21 @@ bool audio_out_feed(const void *frame, size_t len)
             return false;                 /* int24/int32 not requested */
         }
 
+#if VFO_RADIO_THETISSDR
+        if (h->channels == 1) {
+            // Expand converted float samples backwards within the same scratch buffer.
+            for (size_t i = chunk; i > 0; --i) {
+                int16_t value = tmp[i - 1];
+                tmp[2 * i - 2] = tmp[2 * i - 1] = value;
+            }
+        }
+        size_t bytes = chunk * (h->channels == 1 ? 4 : 2);
+#else
+        size_t bytes = chunk * 2;
+#endif
         /* Never block the WebSocket task. Dropping audio is always better than
          * stalling the socket that also carries PTT. */
-        if (xRingbufferSend(s_ring, tmp, chunk * 2, 0) != pdTRUE) {
+        if (xRingbufferSend(s_ring, tmp, bytes, 0) != pdTRUE) {
             s_stats.dropped++;
             return false;
         }

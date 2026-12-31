@@ -242,6 +242,17 @@
 #define DEFAULT_PORT 50001           /* OpenX6X00's TCI server (src/tci_server.h) */
 #define DEFAULT_USER ""
 #define DEFAULT_PASS ""
+#elif VFO_RADIO_THETISSDR
+#define KEY_HOST "thhost"
+#define KEY_RLIST "thlist"
+#define KEY_RSEL "thsel"
+#define KEY_PORT "thport"
+#define KEY_USER "thuser"
+#define KEY_PASS "thpass"
+#define DEFAULT_HOST ""
+#define DEFAULT_PORT 50001
+#define DEFAULT_USER ""
+#define DEFAULT_PASS ""
 #elif VFO_RADIO_JUPITERSDR
 #define KEY_HOST     "jshost"
 #define KEY_RLIST    "jslist"    /* the computers, one in use: see below */
@@ -496,6 +507,7 @@ int net_prov_hosts_elsewhere(net_radio_t *out, int max)
 {
     static const struct { const char *list, *host, *who; } FW[] = {
         { "hlist", "host", "AetherSDR" },  { "rlist", "rhost", "Icom" },
+        { "thlist", "thhost", "ThetisSDR" },
         { "oxlist", "oxhost", "OpenX6X00" }, { "jslist", "jshost", "Zeus SDR" },
         { "fxlist", "fxhost", "FlexRadio" }, { "k4list", "k4host", "K4" },
         { "kwrlist", "kwhost", "KiwiSDR" }, { "owlist", "owhost", "OpenWebRX" },
@@ -825,9 +837,16 @@ static void load_nvs(void)
     wifis_load();
 }
 
+#if VFO_RADIO_THETISSDR
+static void spectrum_load(kv_handle_t h);
+#endif
+
 void net_prov_load_settings(void)
 {
     kv_handle_t h = kv();
+#if VFO_RADIO_THETISSDR
+    spectrum_load(h);
+#endif
     size_t len;
     len = sizeof s_cfg.radio_host; kv_get_str(h, KEY_HOST, s_cfg.radio_host, &len);
     kv_get_u16(h, KEY_PORT, &s_cfg.radio_port);
@@ -860,7 +879,12 @@ void net_prov_load_settings(void)
     if (kv_get_u8(h, "beamn", &v) == ESP_OK && (v == 4 || v == 8)) s_beam_n = v;
     if (kv_get_u8(h, "beamd", &v) == ESP_OK && v < s_beam_n) s_beam_dir = v;
     if (kv_get_u8(h, "jackdb", &v) == ESP_OK && v <= NET_PROV_JACK_DB_MAX && v % 3 == 0) s_jack_db = v;
-    if (kv_get_u8(h, "txmic", &v) == ESP_OK && v <= NET_TX_RADIO) s_tx_mic = v;
+#if VFO_RADIO_THETISSDR
+#define TX_MIC_KEY "thtxmic"
+#else
+#define TX_MIC_KEY "txmic"
+#endif
+    if (kv_get_u8(h, TX_MIC_KEY, &v) == ESP_OK && v <= NET_TX_RADIO) s_tx_mic = v;
     if (kv_get_u8(h, "sattrk", &v) == ESP_OK && v <= NET_SAT_REVERSE) s_sat_track = v;
 #if NET_PROV_CHAN_STEP
     {
@@ -1059,6 +1083,56 @@ void net_prov_hold_station(bool hold)
     s_hold = hold;
     if (!hold && !s_connected && s_join != NET_JOIN_TRYING) esp_wifi_connect();
 }
+
+#if VFO_RADIO_THETISSDR
+#include "spectrum_cfg.h"
+static portMUX_TYPE spectrum_lock = portMUX_INITIALIZER_UNLOCKED;
+static spectrum_cfg_t spectrum_current = { .v = { SP_CLASSIC, 0, 30, 0, 0, -135, -45, 1, 1 } };
+static uint32_t spectrum_revision = 1;
+static SemaphoreHandle_t spectrum_writer;
+
+static void spectrum_load(kv_handle_t h)
+{
+    spectrum_writer = xSemaphoreCreateMutex();
+    for (int i = SP_BANDS; i < SP_COUNT; ++i) spectrum_current.v[i] = -2;
+    /* Keep the original vfo/thspec1 blob for kvstore's NVS migration. */
+    spectrum_cfg_t stored;
+    size_t n = sizeof stored;
+    if (kv_get_blob(h, "thspec1", &stored, &n) == ESP_OK &&
+        n == sizeof stored && spectrum_valid(&stored)) spectrum_current = stored;
+}
+
+uint32_t spectrum_read(spectrum_cfg_t *out)
+{
+    portENTER_CRITICAL(&spectrum_lock);
+    *out = spectrum_current;
+    uint32_t rev = spectrum_revision;
+    portEXIT_CRITICAL(&spectrum_lock);
+    return rev;
+}
+
+/* Serialize edits from the face and the web page. The kvstore writer handles I/O. */
+bool spectrum_save(const spectrum_cfg_t *cfg, uint32_t expected)
+{
+    if (!spectrum_writer || !spectrum_valid(cfg) ||
+        xSemaphoreTake(spectrum_writer, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    spectrum_cfg_t old;
+    bool ok = spectrum_read(&old) == expected;
+    if (ok && memcmp(cfg, &old, sizeof old)) {
+        kv_handle_t h = kv();
+        ok = kv_set_blob(h, "thspec1", cfg, sizeof *cfg) == ESP_OK &&
+             kv_commit_now(h) == ESP_OK;
+        if (ok) {
+            portENTER_CRITICAL(&spectrum_lock);
+            spectrum_current = *cfg;
+            ++spectrum_revision;
+            portEXIT_CRITICAL(&spectrum_lock);
+        }
+    }
+    xSemaphoreGive(spectrum_writer);
+    return ok;
+}
+#endif
 
 esp_err_t net_prov_init(void)
 {
@@ -1572,7 +1646,7 @@ void net_prov_save_tx_mic(uint8_t src)
 {
     if (src > NET_TX_RADIO || src == s_tx_mic) return;
     s_tx_mic = src;
-    kv_set_u8(kv(), "txmic", src);
+    kv_set_u8(kv(), TX_MIC_KEY, src);
     kv_commit_now(kv());
 }
 

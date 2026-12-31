@@ -1111,13 +1111,19 @@ static bool    s_ant_slab;
 /* The swipe menu (ED_MENU): its items, UI_ACT_*, as the radio offers them;
  * the lights of those that switch -- MEM, the DSP's -- and when one was last
  * tapped: until the radio agrees, the lights are the taps'. */
-static uint8_t  s_menu[8], s_menu_n;
+static uint8_t  s_menu[10], s_menu_n;
 static uint16_t s_menu_lit;              /* 1 << UI_ACT_* */
 static uint32_t s_menu_tapped;
 
 const char *ui_act_name(uint8_t action)
 {
-    static const char *NAME[] = { "", "TUNE", "ATU", "MEM", "NB", "WNB", "NR", "ANF", "APF" };
+    static const char *NAME[] = { "", "TUNE", "ATU", "MEM", "NB", "WNB",
+#if VFO_RADIO_THETISSDR
+        "NR1",
+#else
+        "NR",
+#endif
+        "ANF", "APF", "", "NR2", "NR3" };
     return action < sizeof NAME / sizeof NAME[0] ? NAME[action] : "";
 }
 
@@ -1128,6 +1134,8 @@ static uint8_t act_dsp(uint8_t a)
     case UI_ACT_NB:  return UI_DSP_NB;
     case UI_ACT_WNB: return UI_DSP_WNB;
     case UI_ACT_NR:  return UI_DSP_NR;
+    case UI_ACT_NR2: return UI_DSP_NR2;
+    case UI_ACT_NR3: return UI_DSP_NR3;
     case UI_ACT_ANF: return UI_DSP_ANF;
     case UI_ACT_APF: return UI_DSP_APF;
     default:         return 0;
@@ -1140,7 +1148,7 @@ static bool act_switch(uint8_t a) { return a == UI_ACT_MEM || act_dsp(a); }
 static uint16_t menu_lit(const ui_state_t *st)
 {
     uint16_t m = st->atu_mem ? 1u << UI_ACT_MEM : 0;
-    for (uint8_t a = UI_ACT_NB; a <= UI_ACT_APF; a++)
+    for (uint8_t a = UI_ACT_NB; a <= UI_ACT_NR3; a++)
         if (st->dsp_on & act_dsp(a)) m |= (uint16_t)(1u << a);
     return m;
 }
@@ -1149,7 +1157,7 @@ static uint16_t menu_lit(const ui_state_t *st)
  * SmartSDR's order -- the audio peak filter in CW only. How many. */
 static int menu_build(const ui_state_t *st)
 {
-    static const uint8_t DSP[] = { UI_ACT_NB, UI_ACT_WNB, UI_ACT_NR, UI_ACT_ANF, UI_ACT_APF };
+    static const uint8_t DSP[] = { UI_ACT_NB, UI_ACT_WNB, UI_ACT_NR, UI_ACT_NR2, UI_ACT_NR3, UI_ACT_ANF, UI_ACT_APF };
     const bool cw = st->mode && !strncasecmp(st->mode, "cw", 2);
     s_menu_n = 0;
     if (st->has_tune) s_menu[s_menu_n++] = UI_ACT_TUNE;
@@ -1638,8 +1646,15 @@ RADIO_ONLY static void smeter_text(float dbm, char *out, size_t n)
     }
 }
 
+#if VFO_RADIO_THETISSDR
+#include "tci_band_view.h"
+#endif
 RADIO_ONLY static const char *band_of(int64_t hz)
 {
+#if VFO_RADIO_THETISSDR
+    const pan_band_t *band = pan_band(hz);
+    return band ? band->name : "--";
+#else
     const int64_t m = hz / 1000;
     if (m >= 1810   && m <= 2000)   return "160m";
     if (m >= 3500   && m <= 3800)   return "80m";
@@ -1662,6 +1677,7 @@ RADIO_ONLY static const char *band_of(int64_t hz)
     if (m >= 5650000 && m <= 5925000) return "6cm";
     if (m >= 10000000 && m <= 10500000) return "3cm";
     return "--";
+#endif
 }
 
 /* Upper case for the glass: modes and AGC settings arrive as "usb", "mid". */
@@ -2522,7 +2538,17 @@ static void edit_publish(void)
 static bool level_active(void);
 static void level_cancel(void);
 
-bool ui_edit_active(void) { return s_edit != ED_NONE || s_sv_open || level_active(); }
+#if VFO_RADIO_THETISSDR
+static atomic_bool sp_editing;
+static void sp_turn(int d);
+#endif
+bool ui_edit_active(void)
+{
+#if VFO_RADIO_THETISSDR
+    if (atomic_load(&sp_editing)) return true;
+#endif
+    return s_edit != ED_NONE || s_sv_open || level_active();
+}
 
 void ui_set_meters(bool on) { s_meters_on = on; }
 
@@ -2573,6 +2599,12 @@ static void detents_cb(lv_timer_t *t)
     const int v = atomic_exchange(&s_vol_detents, 0);
     if (v) volume_turn_now(v);
     const int e = atomic_exchange(&s_edit_detents, 0);
+#if VFO_RADIO_THETISSDR
+    if (atomic_load(&sp_editing)) {
+        if (e) sp_turn(e);
+        return;
+    }
+#endif
     if (e) edit_rotate_now(e);
 #if EPI_FACE
     beam_tick();                        /* the beam's detents, and its settling */
@@ -6794,6 +6826,422 @@ __attribute__((unused)) static bool gear_at(lv_point_t p)
 #endif
 }
 
+#if VFO_RADIO_THETISSDR
+#include "tci_pan.h"
+enum { PAN_TOP = 92, TRACE = 84, FALL = 98, PAN_METER_BOTTOM = 54 };
+_Static_assert((PAN_WIDTH / 2) * (PAN_WIDTH / 2) +
+               (PAN_TOP + TRACE + FALL - CY) * (PAN_TOP + TRACE + FALL - CY) <= CX * CX,
+               "Keep plot corners inside the glass");
+static lv_obj_t *pan_page, *pan_canvas, *pan_water, *pan_label, *pan_info, *pan_span;
+static lv_obj_t *pan_meter, *pan_level;
+static uint16_t *pan_pixels;
+#include <stdatomic.h>
+static atomic_bool meter_waiting;
+static bool pan_open, pan_meter_press;
+static uint32_t pan_time, pan_width_hz;
+static int pan_head;
+static pan_line_t pan_row;
+static void set_text(lv_obj_t *o, const char *s);
+
+#include "spectrum_cfg.h"
+static spectrum_cfg_t pan_cfg, draft;
+static uint32_t pan_revision, draft_rev;
+static bool pan_combined, pan_timed_out;
+static int plot_width, plot_height, water_height, water_phase;
+static lv_obj_t *sp_page, *sp_title, *sp_value, *sp_hint, *sp_context;
+static int sp_item, sp_scope;
+static bool sp_changing;
+enum { M_VIEW, M_PROFILE, M_WIDTH, M_CUSTOM, M_FPS, M_SPEED, M_COLOR,
+       M_LOW, M_HIGH, M_MARK, M_PASS, M_SAVE, M_CANCEL, M_COUNT };
+static const int presets[] = { -2, 0, -1, 5, 10, 25, 50, 75, 100 };
+static const char *const view_names[] = { "Classic", "Combined", "Panorama" };
+static const char *const color_names[] = { "Blue-yellow-red", "Fire", "Ocean", "Grey" };
+static int sp_key(void) { return sp_scope ? SP_BANDS + sp_scope - 1 : SP_DEFAULT; }
+static int sp_limit(int n, int lo, int hi) { return n < lo ? lo : n > hi ? hi : n; }
+
+static void sp_render(void)
+{
+    static const char *const names[] = { "View", "Band profile", "Width", "Custom kHz per side",
+        "Frames/s", "Waterfall", "Palette", "Minimum dBm", "Maximum dBm",
+        "VFO line", "Filter", "Save", "Cancel" };
+    char text[64];
+    int16_t *v = draft.v;
+    int side = v[sp_key()];
+    const char *profile = sp_scope ? pan_bands[sp_scope - 1].name : "Default";
+    snprintf(text, sizeof text, "%d/%d   %s", sp_item + 1, M_COUNT,
+             sp_item >= M_PROFILE && sp_item <= M_CUSTOM ? profile : "Spectrum");
+    set_text(sp_context, text);
+    set_text(sp_title, names[sp_item]);
+    const char *value = text;
+    switch (sp_item) {
+    case M_VIEW: value = view_names[v[SP_VIEW]]; break;
+    case M_PROFILE: value = profile; break;
+    case M_WIDTH: case M_CUSTOM:
+        if (side > 0) snprintf(text, sizeof text, "+/-%d kHz", side);
+        else value = side == -2 ? "Default" : side == -1 ? "Maximum" : "Auto";
+        break;
+    case M_FPS: snprintf(text, sizeof text, "%d", v[SP_FPS]); break;
+    case M_SPEED: snprintf(text, sizeof text, "1 / %d", 1 << v[SP_SPEED]); break;
+    case M_COLOR: value = color_names[v[SP_PALETTE]]; break;
+    case M_LOW: case M_HIGH:
+        snprintf(text, sizeof text, "%d", v[sp_item == M_LOW ? SP_MIN : SP_MAX]); break;
+    case M_MARK: case M_PASS: value = v[sp_item == M_MARK ? SP_MARK : SP_FILTER] ? "On" : "Off"; break;
+    default: value = sp_item == M_SAVE ? "Apply" : "Discard"; break;
+    }
+    set_text(sp_value, value);
+    set_text(sp_hint, sp_changing ? "Turn to change\nTap to finish" :
+             sp_item >= M_SAVE ? "Tap to confirm" : "Turn to select\nTap to edit");
+}
+
+static void sp_turn(int d)
+{
+    if (!sp_changing) {
+        sp_item = (sp_item + d % M_COUNT + M_COUNT) % M_COUNT;
+    } else {
+        int16_t *v = draft.v;
+        int k = sp_key();
+        switch (sp_item) {
+        case M_VIEW: v[SP_VIEW] = sp_limit(v[SP_VIEW]+d, 0, 2); break;
+        case M_PROFILE: sp_scope = sp_limit(sp_scope+d, 0, PAN_BAND_COUNT); break;
+        case M_WIDTH: {
+            int i = 0, last = sizeof presets / sizeof presets[0] - 1;
+            while (i < last && presets[i] != v[k]) ++i;
+            v[k] = presets[sp_limit(i+d, sp_scope ? 0 : 1, last)];
+            break;
+        }
+        case M_CUSTOM:
+            v[k] = sp_limit((v[k] > 0 ? v[k] : 50) + d * ((d <= -4 || d >= 4) ? 10 : 1), 1, 10000);
+            break;
+        case M_FPS: v[SP_FPS] = sp_limit(v[SP_FPS]+5*d, 10, 30); break;
+        case M_SPEED: v[SP_SPEED] = sp_limit(v[SP_SPEED]+d, 0, 3); break;
+        case M_COLOR: v[SP_PALETTE] = sp_limit(v[SP_PALETTE]+d, 0, 3); break;
+        case M_LOW: v[SP_MIN] = sp_limit(v[SP_MIN]+d, -200, v[SP_MAX]-5); break;
+        case M_HIGH: v[SP_MAX] = sp_limit(v[SP_MAX]+d, v[SP_MIN]+5, 200); break;
+        case M_MARK: v[SP_MARK] = d > 0; break;
+        case M_PASS: v[SP_FILTER] = d > 0; break;
+        }
+    }
+    sp_render();
+}
+
+static void sp_close(void)
+{
+    lv_obj_add_flag(sp_page, LV_OBJ_FLAG_HIDDEN);
+    atomic_store(&sp_editing, false);
+    atomic_store(&s_edit_detents, 0);
+}
+
+static void sp_tap(lv_event_t *e)
+{
+    (void)e;
+    ui_note_activity();
+    ui_note_user();
+    if (!atomic_load(&sp_editing)) return;
+    if (sp_item == M_SAVE) {
+        if (!spectrum_save(&draft, draft_rev)) {
+            set_text(sp_hint, "Save failed\nCancel and reopen");
+            return;
+        }
+        sp_close();
+    } else if (sp_item == M_CANCEL) sp_close();
+    else {
+        sp_changing = !sp_changing;
+        sp_render();
+    }
+}
+
+static void sp_open(void)
+{
+    if (s_last.tx || s_last.keyed || s_asking || s_edit != ED_NONE || s_slab_wait ||
+        s_hold_arm || s_hold_down || s_hold_up || s_ptt_armed || s_ptt_tap) return;
+    draft_rev = spectrum_read(&draft);
+    const pan_band_t *b = pan_band(s_last.freq_hz);
+    sp_scope = b ? (int)(b - pan_bands) + 1 : 0;
+    sp_item = M_WIDTH;
+    sp_changing = false;
+    atomic_store(&sp_editing, true);
+    sp_render();
+    lv_obj_remove_flag(sp_page, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void pan_header(void)
+{
+    char text[48], signal[16];
+    int64_t f = s_last.freq_hz;
+    snprintf(text, sizeof text, "%lld.%03lld.%03lld",
+             (long long)(f / 1000000), (long long)(f / 1000 % 1000), (long long)(f % 1000));
+    set_text(pan_label, text);
+    if (pan_combined) return;
+    snprintf(text, sizeof text, "%s    %s", band_of(f), lv_label_get_text(s_mode));
+    set_text(pan_info, text);
+    smeter_text(s_meter_disp, signal, sizeof signal);
+    snprintf(text, sizeof text, "%s   %d dBm", signal, (int)s_meter_disp);
+    set_text(pan_level, text);
+    lv_bar_set_value(pan_meter, (int)(smeter_frac(s_meter_disp) * 1000), LV_ANIM_OFF);
+}
+
+static void pan_layout(bool compact)
+{
+    pan_combined = compact;
+    plot_width = compact ? 272 : PAN_WIDTH;
+    plot_height = compact ? 44 : TRACE;
+    water_height = compact ? 39 : FALL;
+    int top = compact ? 26 : PAN_TOP;
+    lv_obj_set_size(pan_page, compact ? 272 : 2*CX, compact ? 109 : 2*CY);
+    lv_obj_set_pos(pan_page, compact ? CX-136 : 0, compact ? 139 : 0);
+    lv_obj_t *extra[] = {pan_level, pan_meter, pan_info};
+    for (unsigned i=0; i<sizeof extra / sizeof extra[0]; ++i) {
+        if (compact) lv_obj_add_flag(extra[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(extra[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_set_style_text_font(pan_label, compact ? &lv_font_montserrat_20 : &lv_font_montserrat_28, 0);
+    lv_obj_align(pan_label, LV_ALIGN_TOP_MID, compact ? -49 : 0, compact ? 0 : 53);
+    lv_obj_align(pan_span, LV_ALIGN_TOP_MID, compact ? 81 : 0, compact ? 4 : 312);
+    lv_canvas_set_buffer(pan_canvas, pan_pixels, plot_width, plot_height, LV_COLOR_FORMAT_RGB565);
+    lv_canvas_set_buffer(pan_water, pan_pixels + TRACE*PAN_WIDTH, plot_width, water_height, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_size(pan_canvas, plot_width, plot_height);
+    lv_obj_set_size(pan_water, plot_width, water_height);
+    lv_obj_set_pos(pan_canvas, compact ? 0 : CX-PAN_WIDTH/2, top);
+    lv_obj_set_pos(pan_water, compact ? 0 : CX-PAN_WIDTH/2, top+plot_height);
+    pan_head = water_phase = 0;
+    pan_width_hz = 0;
+    pan_time = lv_tick_get();
+    memset(pan_pixels, 0, PAN_WIDTH * (TRACE + 2 * FALL) * sizeof *pan_pixels);
+    set_text(pan_span, "TCI RX1 ...");
+    pan_header();
+    lv_obj_invalidate(pan_page);
+}
+
+static void pan_cycle(void)
+{
+    if (s_last.tx || s_last.keyed || !s_last.link_ok || s_mem_face || s_slab_wait ||
+        s_asking || s_hold_arm || s_hold_down || s_hold_up || s_ptt_tap) return;
+    spectrum_cfg_t next;
+    uint32_t rev = spectrum_read(&next);
+    next.v[SP_VIEW] = pan_open ? (next.v[SP_VIEW]+1)%3 : SP_COMBINED;
+    if (spectrum_save(&next, rev)) pan_timed_out = false;
+}
+
+static void pan_toggle(bool on)
+{
+    if (!pan_page || on == pan_open) return;
+    pan_open = on;
+    pan_meter_press = false;
+    pan_request(on);
+    if (!on) {
+        lv_obj_add_flag(pan_page, LV_OBJ_FLAG_HIDDEN);
+        if (atomic_load(&sp_editing)) sp_close();
+        return;
+    }
+    pan_layout(pan_cfg.v[SP_VIEW] == SP_COMBINED);
+    lv_obj_remove_flag(pan_page, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void pan_touch(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_indev_t *indev = lv_indev_active();
+    if (!indev || !pan_open || atomic_load(&sp_editing)) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    if (code == LV_EVENT_PRESSED) {
+        ui_note_activity();
+        ui_note_user();
+        pan_meter_press = !pan_combined && p.y < PAN_METER_BOTTOM;
+    } else if (code == LV_EVENT_SHORT_CLICKED && pan_meter_press && p.y < PAN_METER_BOTTOM) {
+        pan_cycle();
+    } else if (code == LV_EVENT_LONG_PRESSED && !pan_meter_press &&
+               (pan_combined || (p.y >= PAN_TOP && p.y < PAN_TOP+TRACE+FALL))) {
+        sp_open();
+    }
+}
+
+static uint16_t pan_color(unsigned v)
+{
+    switch (pan_cfg.v[SP_PALETTE]) {
+    case 1: return (v < 96 ? v / 3 : 31) << 11 |
+                   (v < 96 ? 0 : v < 222 ? (v-96)/2 : 63) << 5 | (v > 224 ? v-224 : 0);
+    case 2: return ((v > 131 ? (v-131)/4 : 0) << 11) | ((v/4) << 5) | (v > 124 ? 31 : v/4);
+    case 3: return (v/8 << 11) | (v/4 << 5) | (v/8);
+    default: break;
+    }
+    if (v < 64) return (v / 4) | ((v / 8) << 5);
+    if (v < 128) return (16 + (v - 64) / 4) | ((8 + (v - 64) * 55 / 63) << 5);
+    if (v < 192) return ((v - 128) / 2 << 11) | 0x7e0 | ((191 - v) / 2);
+    return 0xf800 | ((255 - v) << 5);
+}
+
+static void pan_tick(lv_timer_t *timer)
+{
+    (void)timer;
+    if (!pan_page) return;
+    spectrum_cfg_t next;
+    uint32_t rev = spectrum_read(&next);
+    if (rev != pan_revision) {
+        pan_revision = rev;
+        pan_cfg = next;
+        pan_timed_out = false;
+        pan_width_hz = 0;
+        water_phase = 0;
+    }
+    if (!s_last.link_ok) pan_timed_out = false;
+    if (!s_last.link_ok || s_last.tx || s_last.keyed || s_mem_face || s_asking ||
+        s_edit != ED_NONE || ui_locked() || addresses_up() || s_sv_open || pan_timed_out ||
+        pan_cfg.v[SP_VIEW] == SP_CLASSIC) {
+        pan_toggle(false);
+        return;
+    }
+    if (!pan_open && (s_ptt_armed || s_slab_wait || s_ptt_tap || s_hold_arm || s_hold_down || s_hold_up)) return;
+    if (atomic_load(&sp_editing)) {
+        pan_time = lv_tick_get();
+        return;
+    }
+    bool compact = pan_cfg.v[SP_VIEW] == SP_COMBINED;
+    if (!pan_open) pan_toggle(true);
+    else if (compact != pan_combined) {
+        if (s_ptt_armed || s_slab_wait || s_ptt_tap || s_hold_arm || s_hold_down || s_hold_up) return;
+        pan_layout(compact);
+    }
+    if (atomic_load(&meter_waiting)) return;
+    int64_t dds;
+    if (!pan_read(&pan_row, &dds)) {
+        if (lv_tick_elaps(pan_time) > 3000) {
+            pan_timed_out = true;
+            pan_toggle(false);
+        }
+        return;
+    }
+    pan_time = lv_tick_get();
+    static const pan_band_t *last_band;
+    const pan_band_t *band = pan_band(s_last.freq_hz);
+    uint16_t *trace = pan_pixels;
+    uint16_t *history = trace + TRACE * PAN_WIDTH;
+    if (pan_width_hz != pan_row.span || last_band != band) {
+        memset(history, 0, 2 * FALL * PAN_WIDTH * sizeof *history);
+        last_band = band;
+        water_phase = 0;
+        pan_width_hz = pan_row.span;
+        char scale[24];
+        snprintf(scale, sizeof scale, "%lu kHz", (unsigned long)((pan_width_hz + 500) / 1000));
+        set_text(pan_span, scale);
+    }
+    // On slow scroll settings the spectrum still uses every received frame.
+    bool advance = water_phase == 0;
+    water_phase = (water_phase + 1) % (1 << pan_cfg.v[SP_SPEED]);
+    if (advance) pan_head = pan_head ? pan_head - 1 : water_height - 1;
+    uint16_t *fall = history + pan_head * plot_width;
+    int64_t f = s_last.freq_hz;
+    static struct { uint8_t y, top, bottom, flags; } col[PAN_WIDTH];
+    int64_t df = -(f - dds - pan_row.left) * plot_width;
+    int64_t lo = (int64_t)s_last.filt_lo * plot_width;
+    int64_t hi = (int64_t)s_last.filt_hi * plot_width;
+    int prev = -1;
+    int src = 0;
+    for (int x = 0; x < plot_width; ++x, df += pan_row.span) {
+        // Preserve narrow peaks when compressing 304 bins to 272 in the combined view.
+        int end = pan_combined ? (x + 1) * PAN_WIDTH / 272 : x + 1;
+        unsigned v = pan_row.level[src++];
+        while (src < end) {
+            unsigned next = pan_row.level[src++];
+            if (next > v) v = next;
+        }
+        if (advance) fall[x] = pan_color(v);
+        int y = plot_height - 1 - (int)v * (plot_height - 1) / 255;
+        if (prev < 0) prev = y;
+        col[x].y = y;
+        col[x].top = prev < y ? prev : y;
+        col[x].bottom = prev > y ? prev : y;
+        col[x].flags = (pan_cfg.v[SP_MARK] && dds > 0 && df <= 0 && df > -(int64_t)pan_row.span) ? 3 :
+                       (pan_cfg.v[SP_FILTER] && dds > 0 && df >= lo && df < hi) ? 2 : (x % 40 == 0);
+        prev = y;
+    }
+    for (int j = 0; j < plot_height; ++j) {
+        uint16_t bg[] = { j % 11 == 0 ? 0x1105 : 0x0042, 0x1105, 0x1a4c, 0xfca0 };
+        for (int x = 0; x < plot_width; ++x) {
+            uint16_t c = bg[col[x].flags];
+            if (col[x].flags != 3) {
+                if (j >= col[x].top && j <= col[x].bottom) c = 0x67ff;
+                else if (j > col[x].y) c |= 0x0186;
+            }
+            *trace++ = c;
+        }
+    }
+    if (advance) {
+        memcpy(fall + water_height * plot_width, fall, plot_width * sizeof *fall);
+        lv_canvas_set_buffer(pan_water, fall, plot_width, water_height, LV_COLOR_FORMAT_RGB565);
+        lv_obj_invalidate(pan_water);
+    }
+    lv_obj_invalidate(pan_canvas);
+}
+
+static lv_obj_t *pan_text(int y, const lv_font_t *font, uint32_t color)
+{
+    lv_obj_t *label = lv_label_create(pan_page);
+    lv_obj_remove_flag(label, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    lv_label_set_text(label, "");
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, y);
+    return label;
+}
+
+static lv_obj_t *pan_plot(int y, int height, uint16_t *buffer)
+{
+    lv_obj_t *plot = lv_canvas_create(pan_page);
+    lv_canvas_set_buffer(plot, buffer, PAN_WIDTH, height, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_pos(plot, CX - PAN_WIDTH / 2, y);
+    lv_obj_remove_flag(plot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    return plot;
+}
+
+static void pan_init(void)
+{
+    pan_pixels = heap_caps_calloc(PAN_WIDTH * (TRACE + 2 * FALL), sizeof *pan_pixels, MALLOC_CAP_SPIRAM);
+    if (!pan_pixels) return;
+    pan_page = lv_obj_create(s_scr);
+    lv_obj_remove_style_all(pan_page);
+    lv_obj_set_size(pan_page, 2 * CX, 2 * CY);
+    lv_obj_set_style_bg_color(pan_page, C_BG, 0);
+    lv_obj_set_style_bg_opa(pan_page, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(pan_page, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_add_flag(pan_page, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(pan_page, pan_touch, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(pan_page, pan_touch, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_event_cb(pan_page, pan_touch, LV_EVENT_LONG_PRESSED, NULL);
+    pan_level = pan_text(18, &lv_font_montserrat_14, 0xe4edf7);
+    pan_meter = lv_bar_create(pan_page);
+    lv_obj_remove_flag(pan_meter, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(pan_meter, 196, 8);
+    lv_obj_align(pan_meter, LV_ALIGN_TOP_MID, 0, 41);
+    lv_bar_set_range(pan_meter, 0, 1000);
+    lv_obj_set_style_bg_color(pan_meter, lv_color_hex(0x243442), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(pan_meter, lv_color_hex(0xf0b869), LV_PART_INDICATOR);
+    pan_label = pan_text(53, &lv_font_montserrat_28, 0xf3faff);
+    pan_canvas = pan_plot(PAN_TOP, TRACE, pan_pixels);
+    pan_water = pan_plot(PAN_TOP + TRACE, FALL, pan_pixels + TRACE * PAN_WIDTH);
+    pan_info = pan_text(282, &lv_font_montserrat_20, 0x79dfff);
+    pan_span = pan_text(312, &lv_font_montserrat_14, 0xb7c9dc);
+    sp_page = lv_obj_create(s_scr);
+    lv_obj_remove_style_all(sp_page);
+    lv_obj_set_size(sp_page, 2 * CX, 2 * CY);
+    lv_obj_set_style_bg_color(sp_page, C_BG, 0);
+    lv_obj_set_style_bg_opa(sp_page, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(sp_page, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_add_flag(sp_page, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(sp_page, sp_tap, LV_EVENT_SHORT_CLICKED, NULL);
+    sp_context = pan_text(61, &lv_font_montserrat_14, 0xb7c9dc);
+    sp_title = pan_text(103, &lv_font_montserrat_20, 0x79dfff);
+    sp_value = pan_text(152, &lv_font_montserrat_28, 0xf0b869);
+    sp_hint = pan_text(225, &lv_font_montserrat_14, 0xe4edf7);
+    lv_obj_t *labels[] = {sp_context, sp_title, sp_value, sp_hint};
+    for (unsigned i = 0; i < sizeof labels / sizeof labels[0]; ++i) {
+        lv_obj_set_parent(labels[i], sp_page);
+        lv_obj_set_style_text_align(labels[i], LV_TEXT_ALIGN_CENTER, 0);
+    }
+    lv_timer_create(pan_tick, 16, NULL);
+}
+#endif
+
 static void tap(lv_point_t p, uint32_t held)
 {
     (void)held;
@@ -6895,6 +7343,8 @@ static void tap(lv_point_t p, uint32_t held)
         if (was == ED_MENU && act_switch(s_menu[s_edit_idx])) {
             const uint8_t a = s_menu[s_edit_idx];
             s_menu_lit   ^= (uint16_t)(1u << a);
+            const uint16_t nr_mask = (1u << UI_ACT_NR) | (1u << UI_ACT_NR2) | (1u << UI_ACT_NR3);
+            if (nr_mask & (1u << a)) s_menu_lit &= ~nr_mask | (1u << a);
             s_menu_tapped = tick_mark(lv_tick_get());
             memset(&s_commit, 0, sizeof s_commit);
             s_commit.action = a;
@@ -6975,6 +7425,7 @@ static void tap(lv_point_t p, uint32_t held)
         if (p.x > CX + 38) { s_mute_tap = true; return; }
     }
 #endif
+
     /* AGC left of the S-unit readout, the gain right of it. */
     if (aux_spot(p)) {
         /* An OpenWebRX's squelch is where the gain is. */
@@ -6985,6 +7436,9 @@ static void tap(lv_point_t p, uint32_t held)
     /* The meter arc: a long press shows the addresses. */
     if (p.y < 104) {
         if (held >= NETINFO_HOLD_MS) netinfo_show(true);
+#if VFO_RADIO_THETISSDR
+        else if (s_last.link_ok && !s_last.tx && !s_last.keyed) pan_cycle();
+#endif
         return;
     }
 
@@ -7281,6 +7735,9 @@ static void slab_cb(lv_timer_t *t)
 static void gesture_cb(lv_event_t *e)
 {
     (void)e;
+#if VFO_RADIO_THETISSDR
+    if ((pan_open && !pan_combined) || atomic_load(&sp_editing)) return;
+#endif
     lv_indev_t *indev = lv_indev_active();
     if (!indev) return;
     s_gestured = true;
@@ -7384,6 +7841,9 @@ static void lost_cb(lv_event_t *e)
 static void touch_cb(lv_event_t *e)
 {
     (void)e;
+#if VFO_RADIO_THETISSDR
+    if ((pan_open && !pan_combined) || atomic_load(&sp_editing)) return;
+#endif
     lv_indev_t *indev = lv_indev_active();
     if (!indev) return;
     lv_point_t p;
@@ -8464,6 +8924,9 @@ static void build(void)
      * padding 10 px: five lines -- the firmware, the knob's power, its three
      * addresses -- keep its corners inside the glass's margin with the
      * widest a LAN's address is, 192.168.254.248. */
+#if VFO_RADIO_THETISSDR
+    pan_init();
+#endif
     s_netinfo = lv_label_create(s_scr);
     lv_obj_set_style_text_font(s_netinfo, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(s_netinfo, C_ACCENT_HI, 0);
@@ -9639,7 +10102,15 @@ static void klock_update(const ui_state_t *st)
 void ui_update(const ui_state_t *st)
 {
     if (!st || !s_scr) return;
+#if VFO_RADIO_THETISSDR
+    // Defer a pending plot until the radio UI has had a chance to update.
+    atomic_store(&meter_waiting, true);
+    bool acquired = lvgl_port_lock(20);
+    atomic_store(&meter_waiting, false);
+    if (!acquired) return;
+#else
     if (!lvgl_port_lock(20)) return;      /* never block the caller */
+#endif
     s_last = *st;                         /* editors open on the live value */
     if (dial_busy()) level_cancel();
     /* Held to transmit, and the link gone (or the radio a receiver now): the
@@ -10243,6 +10714,12 @@ void ui_update(const ui_state_t *st)
         }
     }
     set_text_color(s_srd, st->tx ? C_TX_TEXT : C_TEXT);
+#if VFO_RADIO_THETISSDR
+    if (pan_open) {
+        if (!st->link_ok || st->tx || st->keyed || s_mem_face) pan_toggle(false);
+        else pan_header();
+    }
+#endif
 #endif
 
     if (st->tx && !REFLECTOR_FACE) {

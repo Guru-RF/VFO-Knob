@@ -19,6 +19,21 @@ static const struct { const char *name; tci_kind_t kind; } NAMES[] = {
     { "xit_enable",          TCI_XIT_ENABLE          },
     { "split_enable",        TCI_SPLIT_ENABLE        },
     { "lock",                TCI_LOCK                },
+#if VFO_RADIO_THETISSDR
+    { "display_framerate", TCI_IGNORED },
+    { "display_dbm_range", TCI_IGNORED },
+    { "display_zoom", TCI_IGNORED },
+    { "display_pan", TCI_IGNORED },
+    { "display_start", TCI_IGNORED },
+    { "display_stop", TCI_IGNORED },
+    { "display_delta_mode", TCI_IGNORED },
+    { "display_quant_bits", TCI_IGNORED },
+    { "rx_nr_enable_ex", TCI_RX_NR_ENABLE_EX },
+    { "vfo_tx", TCI_VFO_TX },
+    { "vfo_lock", TCI_VFO_LOCK },
+    { "rx_sensors", TCI_RX_SMETER },
+    { "rx_channel_sensors_ex", TCI_RX_CHANNEL_SENSORS },
+#endif
     { "tx_enable",           TCI_TX_ENABLE           },
     { "drive",               TCI_DRIVE               },
     { "tune",                TCI_TUNE                },
@@ -98,7 +113,11 @@ static const struct { const char *name; tci_kind_t kind; } NAMES[] = {
      * extended frequency and front end, its TX meters one by one -- the knob
      * reads them from tx_sensors -- and the CW keyer's queue running dry. */
     { "if",                  TCI_IGNORED             },
+#if VFO_RADIO_THETISSDR
+    { "tx_frequency_ex", TCI_TX_FREQUENCY_EX },
+#else
     { "tx_frequency_ex",     TCI_IGNORED             },
+#endif
     { "rx_step_att_ex",      TCI_IGNORED             },
     { "rx_preamp_att_ex",    TCI_IGNORED             },
     { "tx_power",            TCI_IGNORED             },
@@ -220,6 +239,36 @@ bool tci_parse(const char *line, size_t len, tci_fact_t *out)
         out->hz      =          arg_i64(argv, argc, 2, 0);
         break;
 
+#if VFO_RADIO_THETISSDR
+    case TCI_TX_FREQUENCY_EX: {
+        /* Thetis: frequency, band, RX2 enabled, VFO B selected for TX.
+         * The shorter Zeus message contains no usable TX assignment. */
+        bool rx2;
+        if (argc != 4 || !argv[0][0] || !argv[1][0] ||
+            strspn(argv[0], "0123456789") != strlen(argv[0]) ||
+            arg_i64(argv, argc, 0, 0) <= 0 ||
+            !arg_bool(argv[2], &rx2) || !arg_bool(argv[3], &out->b0))
+            out->kind = TCI_IGNORED;
+        break;
+    }
+    case TCI_VFO_LOCK:
+        out->trx = (int32_t)arg_i64(argv, argc, 0, -1);
+        out->channel = (int32_t)arg_i64(argv, argc, 1, -1);
+        if (argc != 3 || !arg_bool(argv[2], &out->b0)) out->kind = TCI_UNKNOWN;
+        break;
+    case TCI_RX_NR_ENABLE_EX:
+        if (argc != 3 || !arg_bool(argv[1], &out->b0) ||
+            strlen(argv[0]) != 1 || argv[0][0] < '0' || argv[0][0] > '1' ||
+            strlen(argv[2]) != 1 || argv[2][0] < '0' || argv[2][0] > '3' ||
+            (out->b0 && argv[2][0] == '0')) {
+            out->kind = TCI_UNKNOWN;
+            break;
+        }
+        out->trx = argv[0][0] - '0';
+        out->i0 = out->b0 ? argv[2][0] - '0' : 0;
+        break;
+    case TCI_VFO_TX:
+#endif
     case TCI_TRX:
     case TCI_RIT_ENABLE:
     case TCI_XIT_ENABLE:
@@ -323,7 +372,11 @@ bool tci_parse(const char *line, size_t len, tci_fact_t *out)
         break;
 
     case TCI_RECEIVE_ONLY:
+#if VFO_RADIO_THETISSDR
+        if (argc != 1 || !arg_bool(argv[0], &out->b0)) out->b0 = true;
+#else
         arg_bool(argc > 0 ? argv[0] : NULL, &out->b0);
+#endif
         break;
 
     case TCI_DDS:
@@ -366,6 +419,12 @@ const char *tci_kind_name(tci_kind_t k)
     case TCI_XIT_ENABLE:          return "xit_enable";
     case TCI_SPLIT_ENABLE:        return "split_enable";
     case TCI_LOCK:                return "lock";
+#if VFO_RADIO_THETISSDR
+    case TCI_TX_FREQUENCY_EX: return "tx_frequency_ex";
+    case TCI_RX_NR_ENABLE_EX: return "rx_nr_enable_ex";
+    case TCI_VFO_TX: return "vfo_tx";
+    case TCI_VFO_LOCK: return "vfo_lock";
+#endif
     case TCI_TX_ENABLE:           return "tx_enable";
     case TCI_DRIVE:               return "drive";
     case TCI_TUNE:                return "tune";

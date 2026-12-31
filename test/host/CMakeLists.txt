@@ -163,6 +163,20 @@ target_link_libraries(test_kv PRIVATE kv_pure)
 target_compile_options(test_kv PRIVATE -Wall -Wextra)
 add_test(NAME test_kv COMMAND test_kv)
 
+# Compile the parser and the tests with the same radio definitions as the firmware.
+add_executable(test_thetis_parse src/test_tci_parse.c ${CORE}/src/tci_parse.c)
+target_include_directories(test_thetis_parse PRIVATE ${CORE}/include)
+target_compile_definitions(test_thetis_parse PRIVATE VFO_RADIO_THETISSDR=1 VFO_RADIO_JUPITERSDR=1)
+target_compile_options(test_thetis_parse PRIVATE -Wall -Wextra)
+add_test(NAME test_thetis_parse COMMAND test_thetis_parse)
+
+add_executable(test_thetis_settings src/test_thetis_settings.c)
+target_include_directories(test_thetis_settings PRIVATE ${CORE}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/net_prov/include)
+target_link_libraries(test_thetis_settings PRIVATE kv_pure m)
+target_compile_options(test_thetis_settings PRIVATE -Wall -Wextra)
+add_test(NAME test_thetis_settings COMMAND test_thetis_settings)
+
 # The second chip's reading of a device's battery (companion/main/batt.c):
 # pure C, taken here as the chip takes it -- the AT commands a headset or a
 # speaker sends come off the air.

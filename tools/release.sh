@@ -81,14 +81,14 @@ fi
 # second chip's above all, which no knob may install as its own. So a radio
 # is released only once it is named here: published unnamed, its knobs would
 # update, and no new knob could ever choose it.
-NAMES='{"aethersdr": "AetherSDR", "icom": "Icom", "icombt": "Icom Bluetooth", "openx6x00": "OpenX6X00", "openx6bt": "OpenX6X00 Bluetooth", "multiflex": "FlexRadio", "k4": "Elecraft K4", "jupitersdr": "JupiterSDR", "ubersdr": "UberSDR",
+NAMES='{"aethersdr": "AetherSDR", "icom": "Icom", "icombt": "Icom Bluetooth", "openx6x00": "OpenX6X00", "openx6bt": "OpenX6X00 Bluetooth", "multiflex": "FlexRadio", "k4": "Elecraft K4", "jupitersdr": "JupiterSDR", "thetissdr": "ThetisSDR", "ubersdr": "UberSDR",
         "kiwi": "Kiwi888", "owrx": "OpenWebRX", "websdr": "WebSDR", "svxconnect": "SVXConnect",
         "phone": "Telephone", "epibeam": "EpiBeam", "adsb": "ADS-B Radar", "ais": "AIS Radar", "clock": "Clock",
         "weather": "Weather", "wifitest": "WiFi Test",
         "setup": "Setup"}'
 # ...and those of them stamped BETA on the setup firmware's dial (its
 # index.json entry's "beta": true), until they have been tried enough.
-BETA='["epibeam", "jupitersdr", "openx6bt", "icombt", "ais"]'
+BETA='["epibeam", "jupitersdr", "thetissdr", "openx6bt", "icombt", "ais"]'
 # A retired one back in either would be back on every knob's dial with the
 # next release, whichever radio's: its manifest is still there to be listed.
 python3 - "$NAMES" "$BETA" $RETIRED <<'PY'

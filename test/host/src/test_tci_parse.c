@@ -228,10 +228,36 @@ static void test_robustness(void)
     CHECK(tci_is_ignorable(P("dds:0,14074000;").kind));
 }
 
+#if VFO_RADIO_THETISSDR
+static void test_thetis(void)
+{
+    CASE("Thetis TX permissions, locks and meters");
+    CHECK_EQ(P("tx_frequency_ex:3700000,b80m,true,false;").kind, TCI_TX_FREQUENCY_EX);
+    CHECK(!P("tx_frequency_ex:3700000,b80m,true,false;").b0);
+    CHECK(P("tx_frequency_ex:14270000,b20m,false,true;").b0);
+    CHECK_EQ(P("tx_frequency_ex:3700000,b80m,false,invalid;").kind, TCI_IGNORED);
+    CHECK_EQ(P("tx_frequency_ex:0,b80m,true,false;").kind, TCI_IGNORED);
+    CHECK_EQ(P("tx_frequency_ex:3700000,b80m,,false;").kind, TCI_IGNORED);
+    CHECK_EQ(P("vfo_tx:0,true;").kind, TCI_VFO_TX);
+    CHECK(P("vfo_tx:0,true;").b0);
+    CHECK_EQ(P("vfo_tx:1,false;").trx, 1);
+    CHECK(P("receive_only:bad;").b0);
+    CHECK(!P("receive_only:false;").b0);
+    CHECK_EQ(P("vfo_lock:0,0,true;").kind, TCI_VFO_LOCK);
+    CHECK_EQ(P("vfo_lock:0,1,true;").channel, 1);
+    CHECK(P("vfo_lock:0,0,true;").b0);
+    CHECK_EQ(P("rx_sensors:0,-109.5;").i0, -109);
+    CHECK(P("rx_channel_sensors_ex:0,0,-103.5,-120,-95;").f0 == -103.5f);
+}
+#else
+static void test_thetis(void) {}
+#endif
+
 T_MAIN({
     test_vfo();
     test_ptt();
     test_greeting();
     test_state_and_telemetry();
     test_robustness();
+    test_thetis();
 })

@@ -74,6 +74,9 @@ With **Zeus SDR**, the JupiterSDR firmware, a beta, is a client of Zeus
 SDR's TCI server over WiFi, as WSJT-X is, with audio both ways, in Zeus
 SDR's colours. See [JupiterSDR](#jupitersdr).
 
+With **Thetis**, the [ThetisSDR](#thetissdr) beta tunes RX1, VFO A over
+WiFi and plays receiver audio on the jack or a Bluetooth headset.
+
 With the **SVXConnect** firmware there is no radio at all: the knob is an
 [SvxLink](https://www.svxlink.org/) reflector client over WiFi, in the style of
 [SVXConnect](https://svxconnect.app/) and in its colours. The dial picks the
@@ -509,6 +512,13 @@ VFO B, the memories and the antennas are not there yet.
 **Report a problem** on the knob's configuration page.
 
 Step by step: [the K4 guide](docs/k4.md).
+
+## ThetisSDR
+
+The **thetissdr** firmware (`vfo-knob-thetissdr`) is a TCI
+client for Thetis with PTT and a choice of microphone. It follows VFO A, and the knob waits for its current
+frequency before it can tune. See the [ThetisSDR guide](docs/thetissdr.md)
+for setup, Bluetooth audio and the limits of this beta.
 
 ## JupiterSDR
 
@@ -1068,7 +1078,7 @@ row and the face's **NO SD CARD** and **SD CARD FAULT** say when the card
 it again should it answer later.
 
 There is one firmware per radio, `vfo-knob-<radio>` — `vfo-knob-aethersdr`,
-`vfo-knob-icom`, `vfo-knob-icombt`, `vfo-knob-openx6x00`, `vfo-knob-multiflex`, `vfo-knob-k4`, `vfo-knob-jupitersdr`, `vfo-knob-svxconnect`, `vfo-knob-ubersdr`, `vfo-knob-kiwi`, `vfo-knob-owrx`, `vfo-knob-websdr`, `vfo-knob-phone`, `vfo-knob-epibeam`, `vfo-knob-adsb`, `vfo-knob-ais`, `vfo-knob-clock`, `vfo-knob-weather` and `vfo-knob-wifitest` — and each has its own update
+`vfo-knob-icom`, `vfo-knob-icombt`, `vfo-knob-openx6x00`, `vfo-knob-multiflex`, `vfo-knob-k4`, `vfo-knob-jupitersdr`, `vfo-knob-thetissdr`, `vfo-knob-svxconnect`, `vfo-knob-ubersdr`, `vfo-knob-kiwi`, `vfo-knob-owrx`, `vfo-knob-websdr`, `vfo-knob-phone`, `vfo-knob-epibeam`, `vfo-knob-adsb`, `vfo-knob-ais`, `vfo-knob-clock`, `vfo-knob-weather` and `vfo-knob-wifitest` — and each has its own update
 channel, `firmware/<radio>/`,
 so a knob is only ever offered its own releases. It also refuses to install
 another radio's firmware as an update; switching radios is a deliberate choice
@@ -1124,9 +1134,12 @@ idf.py -B build_icombt -D VFO_RADIO=icombt \
        build flash
 ```
 
-So are the openx6x00, jupitersdr, multiflex, svxconnect, ubersdr, kiwi, phone and setup firmwares:
+So are the openx6x00, jupitersdr, thetissdr, multiflex, svxconnect, ubersdr, kiwi, phone and setup firmwares:
 
 ```sh
+idf.py -B build_thetissdr -D VFO_RADIO=thetissdr \
+       -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.thetissdr" \
+       build
 idf.py -B build_openx6x00 -D VFO_RADIO=openx6x00 \
        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.openx6x00" \
        build flash
