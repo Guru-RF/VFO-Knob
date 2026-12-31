@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-websdr",
-  "version": "1.37.5",
-  "file": "vfo-knob-websdr-1.37.5.bin",
-  "sha256": "a56438d74cbc5236cda601e43d39ee4bd1f44c81bdd665675c05d5b79cb9fec4",
+  "version": "1.37.6",
+  "file": "vfo-knob-websdr-1.37.6.bin",
+  "sha256": "44c1326cdb4cc487a27e05536e8b2dc881f4a92666f967499163d5a8f63ab4dc",
   "size": 2297856
 }
