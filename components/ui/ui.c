@@ -2538,13 +2538,13 @@ static void edit_publish(void)
 static bool level_active(void);
 static void level_cancel(void);
 
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
 static atomic_bool sp_editing;
 static void sp_turn(int d);
 #endif
 bool ui_edit_active(void)
 {
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
     if (atomic_load(&sp_editing)) return true;
 #endif
     return s_edit != ED_NONE || s_sv_open || level_active();
@@ -2599,7 +2599,7 @@ static void detents_cb(lv_timer_t *t)
     const int v = atomic_exchange(&s_vol_detents, 0);
     if (v) volume_turn_now(v);
     const int e = atomic_exchange(&s_edit_detents, 0);
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
     if (atomic_load(&sp_editing)) {
         if (e) sp_turn(e);
         return;
@@ -6826,7 +6826,7 @@ __attribute__((unused)) static bool gear_at(lv_point_t p)
 #endif
 }
 
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
 #include "tci_pan.h"
 enum { PAN_TOP = 92, TRACE = 84, FALL = 98, PAN_METER_BOTTOM = 54 };
 _Static_assert((PAN_WIDTH / 2) * (PAN_WIDTH / 2) +
@@ -6834,13 +6834,18 @@ _Static_assert((PAN_WIDTH / 2) * (PAN_WIDTH / 2) +
                "Keep plot corners inside the glass");
 static lv_obj_t *pan_page, *pan_canvas, *pan_water, *pan_label, *pan_info, *pan_span;
 static lv_obj_t *pan_meter, *pan_level;
-static uint16_t *pan_pixels;
-#include <stdatomic.h>
+typedef struct { uint8_t y, top, bottom, flags; } pan_column_t;
+static struct {
+    uint16_t pixels[PAN_WIDTH * (TRACE + 2 * FALL)];
+    pan_column_t columns[PAN_WIDTH];
+    pan_line_t row;
+} *pan_buf;
+static void pan_init(void);
 static atomic_bool meter_waiting;
 static bool pan_open, pan_meter_press;
 static uint32_t pan_time, pan_width_hz;
 static int pan_head;
-static pan_line_t pan_row;
+static bool pan_requested;
 static void set_text(lv_obj_t *o, const char *s);
 
 #include "spectrum_cfg.h"
@@ -6862,7 +6867,12 @@ static int sp_limit(int n, int lo, int hi) { return n < lo ? lo : n > hi ? hi : 
 static void sp_render(void)
 {
     static const char *const names[] = { "View", "Band profile", "Width", "Custom kHz per side",
-        "Frames/s", "Waterfall", "Palette", "Minimum dBm", "Maximum dBm",
+        "Frames/s", "Waterfall", "Palette",
+#if VFO_RADIO_ICOM
+        "Minimum level", "Maximum level",
+#else
+        "Minimum dBm", "Maximum dBm",
+#endif
         "VFO line", "Filter", "Save", "Cancel" };
     char text[64];
     int16_t *v = draft.v;
@@ -6997,8 +7007,8 @@ static void pan_layout(bool compact)
     lv_obj_set_style_text_font(pan_label, compact ? &lv_font_montserrat_20 : &lv_font_montserrat_28, 0);
     lv_obj_align(pan_label, LV_ALIGN_TOP_MID, compact ? -49 : 0, compact ? 0 : 53);
     lv_obj_align(pan_span, LV_ALIGN_TOP_MID, compact ? 81 : 0, compact ? 4 : 312);
-    lv_canvas_set_buffer(pan_canvas, pan_pixels, plot_width, plot_height, LV_COLOR_FORMAT_RGB565);
-    lv_canvas_set_buffer(pan_water, pan_pixels + TRACE*PAN_WIDTH, plot_width, water_height, LV_COLOR_FORMAT_RGB565);
+    lv_canvas_set_buffer(pan_canvas, pan_buf->pixels, plot_width, plot_height, LV_COLOR_FORMAT_RGB565);
+    lv_canvas_set_buffer(pan_water, pan_buf->pixels + TRACE*PAN_WIDTH, plot_width, water_height, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_size(pan_canvas, plot_width, plot_height);
     lv_obj_set_size(pan_water, plot_width, water_height);
     lv_obj_set_pos(pan_canvas, compact ? 0 : CX-PAN_WIDTH/2, top);
@@ -7006,15 +7016,14 @@ static void pan_layout(bool compact)
     pan_head = water_phase = 0;
     pan_width_hz = 0;
     pan_time = lv_tick_get();
-    memset(pan_pixels, 0, PAN_WIDTH * (TRACE + 2 * FALL) * sizeof *pan_pixels);
-    set_text(pan_span, "TCI RX1 ...");
+    memset(pan_buf->pixels, 0, sizeof pan_buf->pixels);
     pan_header();
     lv_obj_invalidate(pan_page);
 }
 
 static void pan_cycle(void)
 {
-    if (s_last.tx || s_last.keyed || !s_last.link_ok || s_mem_face || s_slab_wait ||
+    if (!pan_available() || s_last.tx || s_last.keyed || !s_last.link_ok || s_mem_face || s_slab_wait ||
         s_asking || s_hold_arm || s_hold_down || s_hold_up || s_ptt_tap) return;
     spectrum_cfg_t next;
     uint32_t rev = spectrum_read(&next);
@@ -7024,10 +7033,13 @@ static void pan_cycle(void)
 
 static void pan_toggle(bool on)
 {
-    if (!pan_page || on == pan_open) return;
+    if (!on && pan_requested) {
+        pan_request(false);
+        pan_requested = false;
+    }
+    if (on == pan_open) return;
     pan_open = on;
     pan_meter_press = false;
-    pan_request(on);
     if (!on) {
         lv_obj_add_flag(pan_page, LV_OBJ_FLAG_HIDDEN);
         if (atomic_load(&sp_editing)) sp_close();
@@ -7074,7 +7086,6 @@ static uint16_t pan_color(unsigned v)
 static void pan_tick(lv_timer_t *timer)
 {
     (void)timer;
-    if (!pan_page) return;
     spectrum_cfg_t next;
     uint32_t rev = spectrum_read(&next);
     if (rev != pan_revision) {
@@ -7087,7 +7098,7 @@ static void pan_tick(lv_timer_t *timer)
     if (!s_last.link_ok) pan_timed_out = false;
     if (!s_last.link_ok || s_last.tx || s_last.keyed || s_mem_face || s_asking ||
         s_edit != ED_NONE || ui_locked() || addresses_up() || s_sv_open || pan_timed_out ||
-        pan_cfg.v[SP_VIEW] == SP_CLASSIC) {
+        pan_cfg.v[SP_VIEW] == SP_CLASSIC || !pan_available()) {
         pan_toggle(false);
         return;
     }
@@ -7096,31 +7107,44 @@ static void pan_tick(lv_timer_t *timer)
         pan_time = lv_tick_get();
         return;
     }
-    bool compact = pan_cfg.v[SP_VIEW] == SP_COMBINED;
-    if (!pan_open) pan_toggle(true);
-    else if (compact != pan_combined) {
-        if (s_ptt_armed || s_slab_wait || s_ptt_tap || s_hold_arm || s_hold_down || s_hold_up) return;
-        pan_layout(compact);
+    if (!pan_requested) {
+        pan_time = lv_tick_get();
+        pan_request(true);
+        pan_requested = true;
     }
     if (atomic_load(&meter_waiting)) return;
-    int64_t dds;
-    if (!pan_read(&pan_row, &dds)) {
+    // Leave the dial and its touch targets alone until a complete row arrives.
+    if (!pan_read(NULL, NULL)) {
         if (lv_tick_elaps(pan_time) > 3000) {
             pan_timed_out = true;
             pan_toggle(false);
         }
         return;
     }
+    if (!pan_page) pan_init();
+    if (!pan_page) {
+        pan_timed_out = true;
+        pan_toggle(false);
+        return;
+    }
+    bool compact = pan_cfg.v[SP_VIEW] == SP_COMBINED;
+    if (pan_open && compact != pan_combined &&
+        (s_ptt_armed || s_slab_wait || s_ptt_tap || s_hold_arm || s_hold_down || s_hold_up)) return;
+    int64_t dds;
+    pan_line_t *pan_row = &pan_buf->row;
+    if (!pan_read(pan_row, &dds)) return;
+    if (!pan_open) pan_toggle(true);
+    else if (compact != pan_combined) pan_layout(compact);
     pan_time = lv_tick_get();
     static const pan_band_t *last_band;
     const pan_band_t *band = pan_band(s_last.freq_hz);
-    uint16_t *trace = pan_pixels;
+    uint16_t *trace = pan_buf->pixels;
     uint16_t *history = trace + TRACE * PAN_WIDTH;
-    if (pan_width_hz != pan_row.span || last_band != band) {
+    if (pan_width_hz != pan_row->span || last_band != band) {
         memset(history, 0, 2 * FALL * PAN_WIDTH * sizeof *history);
         last_band = band;
         water_phase = 0;
-        pan_width_hz = pan_row.span;
+        pan_width_hz = pan_row->span;
         char scale[24];
         snprintf(scale, sizeof scale, "%lu kHz", (unsigned long)((pan_width_hz + 500) / 1000));
         set_text(pan_span, scale);
@@ -7131,18 +7155,18 @@ static void pan_tick(lv_timer_t *timer)
     if (advance) pan_head = pan_head ? pan_head - 1 : water_height - 1;
     uint16_t *fall = history + pan_head * plot_width;
     int64_t f = s_last.freq_hz;
-    static struct { uint8_t y, top, bottom, flags; } col[PAN_WIDTH];
-    int64_t df = -(f - dds - pan_row.left) * plot_width;
+    pan_column_t *col = pan_buf->columns;
+    int64_t df = -(f - dds - pan_row->left) * plot_width;
     int64_t lo = (int64_t)s_last.filt_lo * plot_width;
     int64_t hi = (int64_t)s_last.filt_hi * plot_width;
     int prev = -1;
     int src = 0;
-    for (int x = 0; x < plot_width; ++x, df += pan_row.span) {
+    for (int x = 0; x < plot_width; ++x, df += pan_row->span) {
         // Preserve narrow peaks when compressing 304 bins to 272 in the combined view.
         int end = pan_combined ? (x + 1) * PAN_WIDTH / 272 : x + 1;
-        unsigned v = pan_row.level[src++];
+        unsigned v = pan_row->level[src++];
         while (src < end) {
-            unsigned next = pan_row.level[src++];
+            unsigned next = pan_row->level[src++];
             if (next > v) v = next;
         }
         if (advance) fall[x] = pan_color(v);
@@ -7151,7 +7175,7 @@ static void pan_tick(lv_timer_t *timer)
         col[x].y = y;
         col[x].top = prev < y ? prev : y;
         col[x].bottom = prev > y ? prev : y;
-        col[x].flags = (pan_cfg.v[SP_MARK] && dds > 0 && df <= 0 && df > -(int64_t)pan_row.span) ? 3 :
+        col[x].flags = (pan_cfg.v[SP_MARK] && dds > 0 && df <= 0 && df > -(int64_t)pan_row->span) ? 3 :
                        (pan_cfg.v[SP_FILTER] && dds > 0 && df >= lo && df < hi) ? 2 : (x % 40 == 0);
         prev = y;
     }
@@ -7196,8 +7220,8 @@ static lv_obj_t *pan_plot(int y, int height, uint16_t *buffer)
 
 static void pan_init(void)
 {
-    pan_pixels = heap_caps_calloc(PAN_WIDTH * (TRACE + 2 * FALL), sizeof *pan_pixels, MALLOC_CAP_SPIRAM);
-    if (!pan_pixels) return;
+    pan_buf = heap_caps_calloc(1, sizeof *pan_buf, MALLOC_CAP_SPIRAM);
+    if (!pan_buf) return;
     pan_page = lv_obj_create(s_scr);
     lv_obj_remove_style_all(pan_page);
     lv_obj_set_size(pan_page, 2 * CX, 2 * CY);
@@ -7217,8 +7241,8 @@ static void pan_init(void)
     lv_obj_set_style_bg_color(pan_meter, lv_color_hex(0x243442), LV_PART_MAIN);
     lv_obj_set_style_bg_color(pan_meter, lv_color_hex(0xf0b869), LV_PART_INDICATOR);
     pan_label = pan_text(53, &lv_font_montserrat_28, 0xf3faff);
-    pan_canvas = pan_plot(PAN_TOP, TRACE, pan_pixels);
-    pan_water = pan_plot(PAN_TOP + TRACE, FALL, pan_pixels + TRACE * PAN_WIDTH);
+    pan_canvas = pan_plot(PAN_TOP, TRACE, pan_buf->pixels);
+    pan_water = pan_plot(PAN_TOP + TRACE, FALL, pan_buf->pixels + TRACE * PAN_WIDTH);
     pan_info = pan_text(282, &lv_font_montserrat_20, 0x79dfff);
     pan_span = pan_text(312, &lv_font_montserrat_14, 0xb7c9dc);
     sp_page = lv_obj_create(s_scr);
@@ -7238,7 +7262,6 @@ static void pan_init(void)
         lv_obj_set_parent(labels[i], sp_page);
         lv_obj_set_style_text_align(labels[i], LV_TEXT_ALIGN_CENTER, 0);
     }
-    lv_timer_create(pan_tick, 16, NULL);
 }
 #endif
 
@@ -7436,7 +7459,7 @@ static void tap(lv_point_t p, uint32_t held)
     /* The meter arc: a long press shows the addresses. */
     if (p.y < 104) {
         if (held >= NETINFO_HOLD_MS) netinfo_show(true);
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
         else if (s_last.link_ok && !s_last.tx && !s_last.keyed) pan_cycle();
 #endif
         return;
@@ -7735,7 +7758,7 @@ static void slab_cb(lv_timer_t *t)
 static void gesture_cb(lv_event_t *e)
 {
     (void)e;
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
     if ((pan_open && !pan_combined) || atomic_load(&sp_editing)) return;
 #endif
     lv_indev_t *indev = lv_indev_active();
@@ -7841,7 +7864,7 @@ static void lost_cb(lv_event_t *e)
 static void touch_cb(lv_event_t *e)
 {
     (void)e;
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
     if ((pan_open && !pan_combined) || atomic_load(&sp_editing)) return;
 #endif
     lv_indev_t *indev = lv_indev_active();
@@ -8924,8 +8947,8 @@ static void build(void)
      * padding 10 px: five lines -- the firmware, the knob's power, its three
      * addresses -- keep its corners inside the glass's margin with the
      * widest a LAN's address is, 192.168.254.248. */
-#if VFO_RADIO_THETISSDR
-    pan_init();
+#if VFO_HAS_PAN
+    lv_timer_create(pan_tick, 16, NULL);
 #endif
     s_netinfo = lv_label_create(s_scr);
     lv_obj_set_style_text_font(s_netinfo, &lv_font_montserrat_20, 0);
@@ -10102,7 +10125,7 @@ static void klock_update(const ui_state_t *st)
 void ui_update(const ui_state_t *st)
 {
     if (!st || !s_scr) return;
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
     // Defer a pending plot until the radio UI has had a chance to update.
     atomic_store(&meter_waiting, true);
     bool acquired = lvgl_port_lock(20);
@@ -10714,7 +10737,7 @@ void ui_update(const ui_state_t *st)
         }
     }
     set_text_color(s_srd, st->tx ? C_TX_TEXT : C_TEXT);
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
     if (pan_open) {
         if (!st->link_ok || st->tx || st->keyed || s_mem_face) pan_toggle(false);
         else pan_header();

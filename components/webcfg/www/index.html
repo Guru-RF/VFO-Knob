@@ -1330,10 +1330,15 @@ async function tzLoad(cur){
   sel.value=pick; $('tznote').hidden = pick===cur;
 }
 
-function spectrumSetup(){
+function spectrumSetup(icom,flex){
   const panel=$('spPanel');
   if(!panel.hidden)return;
   panel.hidden=false;
+  if(icom||flex)panel.querySelector('label[for="spWidth"]').textContent='Span around dial frequency';
+  if(icom){
+    $('spLow').parentNode.firstChild.textContent='Minimum (relative)';
+    $('spHigh').parentNode.firstChild.textContent='Maximum (relative)';
+  }
   let rev=0, values=[], bands=[], dirty=false, busy=false;
   const presets=[0,-1,5,10,25,50,75,100];
   const msg=s=>$('spMsg').textContent=s;
@@ -1377,7 +1382,7 @@ function spectrumSetup(){
       values[5]=$('spLow').valueAsNumber;values[6]=$('spHigh').valueAsNumber;
       values[7]=+$('spMark').checked;values[8]=+$('spFilter').checked;
       if(!values.every(Number.isInteger)||values[5]<-200||values[6]>200||values[6]-values[5]<5)
-        return msg('Enter whole dBm values from −200 to 200 at least 5 dB apart.');
+        return msg('Enter whole values from −200 to 200 at least 5 apart.');
       if(!$('spCustom').hidden && !$('spKHz').reportValidity())return;
     }
     busy=true;
@@ -1442,7 +1447,7 @@ async function load(){
   const uber = c.radio === 'ubersdr';     /* a web receiver: an address, and a password maybe */
   const ox = c.radio === 'openx6x00';    /* an X6100 or X6200 on OpenX6X00: TCI, found as x6100.local or x6200.local */
   const th = c.radio === 'thetissdr';
-  if(th)spectrumSetup();
+  if(c.spectrum)spectrumSetup(icom,flex);
   const js = th || c.radio === 'jupitersdr';   /* Zeus SDR: TCI, on a computer, by its address */
   OBI = c.radio === 'icombt';             /* an IC-705 over Bluetooth: CI-V on its serial port */
   OB = c.radio === 'openx6bt' || OBI;     /* the same X6100 or X6200 over Bluetooth: found, not addressed */

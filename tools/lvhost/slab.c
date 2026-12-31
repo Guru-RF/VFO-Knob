@@ -407,6 +407,103 @@ static void base(void)
     st.may_key = true;
 }
 
+#if VFO_HAS_PAN
+#include "spectrum_cfg.h"
+#include "pan_samples.h"
+static spectrum_cfg_t profile = { .v = { SP_CLASSIC, -1, 30, 0, 0, -135, -45, 1, 1 } };
+static uint32_t revision = 1;
+#if VFO_RADIO_ICOM || VFO_RADIO_MULTIFLEX
+bool pan_available(void) { return true; }
+#endif
+uint32_t spectrum_read(spectrum_cfg_t *out) { *out = profile; return revision; }
+bool spectrum_save(const spectrum_cfg_t *cfg, uint32_t rev)
+{
+    if (rev != revision || !spectrum_valid(cfg)) return false;
+    profile = *cfg;
+    ++revision;
+    return true;
+}
+
+#if VFO_RADIO_ICOM
+#include "icom_pan.h"
+static void ic9700_scope(void)
+{
+    base();
+    st.freq_hz = 432200000;
+    profile.v[SP_VIEW] = SP_PANORAMA;
+    ++revision;
+    settle();
+    where = "IC-9700 on 70 cm ignores the 145 MHz MAIN scope";
+    CHECK(pan_wanted());
+    unsigned bins = scope_bins("IC-9700"), rx = scope_rx("IC-9700", 1, 0);
+    /* CI-V 27 00, centre mode, 250 kHz each side, peak in the middle. */
+    uint8_t data[15 + 475] = { 0, 1, 1, 0, 0, 0, 0, 0x45, 1, 0, 0, 0x25,
+                               [15 + 237] = 160 };
+    pan_samples_t row = {0};
+    CHECK(icom_pan_decode(&row, data, sizeof data, bins, rx, false));
+    CHECK(row.center == 145000000 && row.span == 500000);
+    pan_submit(&row, st.freq_hz, now_ms);
+    CHECK(!pan_read(NULL, NULL));
+    run(100);
+    CHECK(!shown("500 kHz"));
+
+    where = "IC-9700 on 70 cm accepts the 432.200 MHz SUB scope";
+    data[0] = 1;
+    data[6] = 0x20; data[7] = 0x32; data[8] = 4;
+    CHECK(icom_pan_decode(&row, data, sizeof data, bins, rx, false));
+    pan_submit(&row, st.freq_hz, now_ms);
+    pan_line_t line = {0};
+    int64_t center = 0;
+    CHECK(pan_read(&line, &center));
+    CHECK(center == st.freq_hz && line.level[152] == 255);
+    run(50);
+    pan_submit(&row, st.freq_hz, now_ms); run(100);
+    CHECK(shown("500 kHz"));
+    tap_at(180, 40, 80); run(100);
+    CHECK(!pan_wanted());
+}
+#endif
+
+static void waterfall(void)
+{
+    base();
+    settle();
+    where = "No samples: the ordinary dial stays in place, no plot allocated";
+    uint32_t children = lv_obj_get_child_count(lv_screen_active());
+    tap_at(180, 55, 80); run(100);
+    CHECK(pan_wanted() && lv_obj_get_child_count(lv_screen_active()) == children);
+    run(3100);
+    CHECK(!pan_wanted() && lv_obj_get_child_count(lv_screen_active()) == children);
+
+    where = "A live row opens Combined, Panorama has no touch PTT, Classic stops the stream";
+    uint8_t bins[PAN_WIDTH] = { [76] = 255 };
+    pan_samples_t row = { bins, PAN_WIDTH, 255, -135, -45, st.freq_hz, 20000 };
+    tap_at(180, 55, 80); run(100);
+    pan_submit(&row, st.freq_hz, now_ms); run(100);
+    CHECK(shown("20 kHz"));
+    tap_at(180, 190, 900);
+    CHECK(ui_edit_active() && shown("Width"));
+    tap_at(180, 170, 80);
+    ui_edit_rotate(2); run(100);
+    CHECK(shown("+/-5 kHz"));
+    tap_at(180, 170, 80);
+    ui_edit_rotate(9); run(100);
+    CHECK(shown("Save"));
+    tap_at(180, 170, 80); run(100);
+    CHECK(!ui_edit_active() && spectrum_span(&profile, st.freq_hz) == 5);
+    tap_at(180, 55, 80); run(100);
+    pan_submit(&row, st.freq_hz, now_ms); run(100);
+    CHECK(profile.v[SP_VIEW] == SP_PANORAMA && shown("10 kHz"));
+    tap_at(SLAB_X, SLAB_Y, 80); settle();
+    CHECK(!ptt());
+    tap_at(180, 40, 80); run(100);
+    CHECK(!pan_wanted() && !shown("10 kHz"));
+#if VFO_RADIO_ICOM
+    ic9700_scope();
+#endif
+}
+#endif
+
 /* ---- a Bluetooth device's battery, beside its logo (ui.c headset_slab) ---- */
 
 #define SLAB_TOP 248                       /* ui.c PTT_TOP */
@@ -2948,6 +3045,39 @@ static void runs(const char *dir)
     sdr_reading(dir, "icom", "SLOW", "OFF");
 }
 #endif /* VFO_BT_RADIO */
+#elif VFO_RADIO_OPENX6X00 && VFO_HAS_PAN
+#include "aether_pan.h"
+static void runs(const char *dir)
+{
+    where = "OpenX6X00 type 4, radio already clipped the left edge to 0 Hz";
+    base();
+    st.freq_hz = 100000;
+    settle();
+    tap_at(180, 55, 80); run(100);
+    CHECK(pan_wanted() && !shown("240 kHz"));
+    enum { count = 2 * PAN_WIDTH };
+    const uint32_t header[16] = { 0, 0, 3, 0, 0, count, 4, 1, 0, 240000 };
+    uint8_t frame[64 + count * 4];
+    memcpy(frame, header, 64);
+    for (unsigned i = 0; i < count; ++i) {
+        float dbm = i == 153 ? -45 : -135;
+        memcpy(frame + 64 + i * 4, &dbm, 4);
+    }
+    pan_samples_t row = {0};
+    CHECK(aether_pan_decode(&row, frame, sizeof frame, 0, -135, -45));
+    pan_submit(&row, st.freq_hz, now_ms);
+    pan_line_t line = {0};
+    int64_t center = 0;
+    CHECK(pan_read(&line, &center));
+    CHECK(center + line.left == 0 && line.span == 240000);
+    CHECK(line.level[76] == 255 && !line.level[75] && !line.level[77]);
+    run(50);
+    pan_submit(&row, st.freq_hz, now_ms); run(100);
+    CHECK(shown("240 kHz"));
+    tap_at(180, 55, 80); run(100);
+    tap_at(180, 40, 80); run(100);
+    CHECK(!pan_wanted());
+}
 #elif VFO_RADIO_SVXCONNECT || VFO_RADIO_AETHERSDR
 /* The reflector's face and AetherSDR's: the slab as the others', in each
  * one's palette. On the reflector's, the knob's battery over the talker,
@@ -6267,6 +6397,9 @@ int main(int argc, char **argv)
     saved_trim = 0;
     ui_trim_changed();
     run(100);
+#if VFO_HAS_PAN
+    waterfall();
+#endif
     runs(dir);
 #if VFO_RADIO_MULTIFLEX || VFO_RADIO_ICOM || VFO_RADIO_SVXCONNECT || VFO_RADIO_AETHERSDR
     hold_runs();

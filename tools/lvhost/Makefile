@@ -47,7 +47,7 @@ FONT_OBJS := obj/fonts/lv_font_montserrat_20.o obj/fonts/lv_font_montserrat_28.o
 WFLAGS := -O2 -g -DLV_CONF_INCLUDE_SIMPLE -I. -isystem $(LVGL) -I$(UI)/include $(FONTS) -Wall -Wextra
 OUT ?= .
 SLABS := slab_flex slab_icom slab_icombt slab_svx slab_phone slab_uber slab_aether slab_setup slab_kiwi slab_owrx \
-         slab_websdr slab_epibeam slab_adsb slab_ais slab_clock slab_weather slab_wifitest
+         slab_websdr slab_epibeam slab_adsb slab_ais slab_clock slab_weather slab_wifitest slab_openx6x00
 all: vu_compare chooser kiwi_face readout clockfaces $(SLABS)
 obj/%.o: $(LVGL)/%.c lv_conf.h
 	@mkdir -p $(dir $@)
@@ -105,10 +105,14 @@ SLAB_FLAGS := -O1 -g -DLV_CONF_INCLUDE_SIMPLE -Istub -I. -isystem $(LVGL) -I$(UI
               -I$(ROOT)/components/net_prov/include -I$(ROOT)/components/vfo_core/include \
               -I$(ROOT)/components/wallclock/include $(FONTS) -Wall -Wextra \
               -Wno-unused-parameter
-slab_flex: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
-	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_MULTIFLEX=1 -DVFO_HAS_SDR=1 slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
-slab_icom: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
-	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_ICOM=1 -DVFO_HAS_SDR=1 slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
+PAN_SRC := $(ROOT)/components/radio/radio_pan.c
+slab_flex: PAN_RADIO := VFO_RADIO_MULTIFLEX
+slab_icom: PAN_RADIO := VFO_RADIO_ICOM
+slab_icom: SLAB_FLAGS += -I$(ROOT)/components/icom_client
+slab_icom: $(ROOT)/components/icom_client/icom_pan.h
+slab_flex slab_icom: $(PAN_SRC) slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
+	$(CC) $(SLAB_FLAGS) -D$(PAN_RADIO)=1 -DVFO_HAS_SDR=1 -DVFO_HAS_PAN=1 \
+	    -include stub/esp_lvgl_port.h $(PAN_SRC) slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
 # icombt: the Icom face with VFO_BT_RADIO, as CMakeLists.txt builds it --
 # its own runs (slab.c icombt_chan), GitHub #34's channel step absent.
 slab_icombt: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
@@ -119,8 +123,13 @@ slab_phone: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
 	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_PHONE=1 slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
 slab_uber: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
 	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_UBERSDR=1 -DVFO_HAS_SDR=1 -DVFO_RX_ONLY=1 slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
-slab_aether: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
-	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_AETHERSDR=1 slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
+slab_aether: $(PAN_SRC) slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
+	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_AETHERSDR=1 -DVFO_HAS_PAN=1 \
+	    -include stub/esp_lvgl_port.h $(PAN_SRC) slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
+slab_openx6x00: $(PAN_SRC) $(ROOT)/components/tci_client/aether_pan.h slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
+	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_OPENX6X00=1 -DVFO_HAS_PAN=1 \
+	    -I$(ROOT)/components/tci_client -I$(ROOT)/components/audio/include \
+	    -include stub/esp_lvgl_port.h $(PAN_SRC) slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
 slab_setup: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)
 	$(CC) $(SLAB_FLAGS) -DVFO_RADIO_SETUP=1 slab.c $(UI_SRCS) $(FONT_OBJS) $(OBJS) -lm -o $@
 slab_kiwi: slab.c $(UI_SRCS) $(wildcard stub/*.h) $(FONT_OBJS) $(OBJS)

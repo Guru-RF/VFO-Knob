@@ -12,7 +12,7 @@
  *
  * The payload's first byte says what it is: 0x00 CAT (then two more bytes,
  * then ASCII commands ending in ';'), 0x01 audio, 0x02 and 0x03 the
- * panadapter, which this knob never asks for and skips.
+ * main and miniature panadapters respectively.
  */
 #ifndef K4_PARSE_H
 #define K4_PARSE_H
@@ -23,12 +23,13 @@
 
 #define K4_PAY_CAT   0x00
 #define K4_PAY_AUDIO 0x01
+#define K4_PAY_PAN   0x02
 
 /* --- the envelope ------------------------------------------------------ */
 
-/* A payload of more than this is skipped, not kept: a panadapter frame is
- * several kB, and nothing the knob reads is anywhere near it. */
+/* Ordinary CAT and audio payloads fit here. PAN storage is optional. */
 #define K4_FRAME_MAX 2048
+#define K4_PAN_HEADER 27
 
 typedef void (*k4_frame_cb)(void *ctx, const uint8_t *payload, size_t len);
 
@@ -37,6 +38,8 @@ typedef struct {
     uint8_t  m;               /* bytes of the marker matched so far */
     uint32_t len, got;
     uint8_t  buf[K4_FRAME_MAX];
+    uint8_t *(*pan_storage)(size_t len); /* NULL or no storage: skip PAN */
+    uint8_t *dest;            /* stable until the end marker */
     uint32_t bad;             /* frames whose end marker was not there */
     uint32_t skipped;         /* frames too long to keep */
 } k4_framer_t;

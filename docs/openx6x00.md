@@ -11,6 +11,13 @@ colours: near-black, gold for what is on, and power in blue.
 The pictures are the knob's own screens, drawn from the firmware's texts and
 layout (`tools/mkdocs.py`). The orange marks show what your hand does.
 
+On WiFi, tap the S-meter to cycle through Classic, Combined (with touch PTT)
+and Panorama (larger plot, no touch PTT). The dial stays in place until the
+radio sends a spectrum row, and Classic stops the stream. Hold the plot and
+turn the dial to adjust the span, or set a default and per-band overrides on
+the configuration page. If the span would start below 0 Hz, the radio drops
+the negative-frequency bins and the plot starts at 0 Hz.
+
 ## First run
 
 1. On the radio, the TCI server is on by default. Check it under
@@ -48,7 +55,7 @@ radio is on, on the same network, and has its TCI server on.
 
 | Part | Tap | |
 |---|---|---|
-| **S-meter** | hold: the address card, and **LOCK** | S-units, peak held a second; dBm under the reading |
+| **S-meter** | Tap to cycle views, hold for the address card and **LOCK** | S-units, peak held a second; dBm under the reading |
 | **Battery** | — | the knob's own, over the reading, while it runs on it: full to empty by the quarter, green from half its charge up, yellow under that, red at a fifth and below. None on USB power, nor on the air |
 | **AGC** | the AGC editor | AUTO, FAST, SLOW, OFF |
 | **RF.G** | — | greyed: TCI does not carry the RF gain |

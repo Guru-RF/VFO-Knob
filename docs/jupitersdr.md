@@ -17,6 +17,11 @@ it and tell us what works and what does not: in
 The pictures are the knob's own screens, drawn from the firmware's texts and
 layout (`tools/mkdocs.py`). The orange marks show what your hand does.
 
+JupiterSDR keeps the Classic dial. The [Zeus SDR TCI stream types](https://github.com/Zeus-SDR/station-engine/blob/d1bf5423a225dd65d2e5451db2e412daaf41dad2/Station.Engine.Hosting/Tci/TciStreamPayload.cs#L20-L27)
+cover raw I/Q, audio and transmit timing. Type 4 is line-out audio.
+Zeus sends no spectrum or panadapter rows over TCI, so the knob sends
+no display requests.
+
 ## With a FlexRadio
 
 JupiterSDR keys and meters the radios Zeus SDR drives itself.

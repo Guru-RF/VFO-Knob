@@ -326,6 +326,10 @@ static esp_err_t status_get(httpd_req_t *r)
 
 /* ---------------------------------------------------------------- config */
 
+#if VFO_HAS_PAN
+#include "tci_pan.h"
+#endif
+
 static esp_err_t config_get(httpd_req_t *r)
 {
     REQUIRE_AUTH(r);
@@ -367,6 +371,9 @@ static esp_err_t config_get(httpd_req_t *r)
              "\"user\":\"%s\",\"defaultpw\":%s,\"pwforce\":%s,\"otah\":%u,"
              "\"ss\":%u,\"ssa\":%u,\"ssd\":%u,\"ssb\":%u,\"tz\":\"%s\",\"h24\":%s,"
              "\"ckface\":%u,\"cksec\":%s,"
+#if VFO_HAS_PAN
+             "\"spectrum\":%s,"
+#endif
              "\"radio\":\"%s\",\"fwbase\":\"%s\",\"fwroot\":\"%s\","
              "\"ruser\":\"%s\",\"rpass\":%s,\"link\":\"%s\","
              "\"client\":\"%s\",\"client_usb\":%s,\"ptthold\":%s}",
@@ -383,7 +390,11 @@ static esp_err_t config_get(httpd_req_t *r)
              (unsigned)net_prov_ota_hours(),
              (unsigned)scr.saver, (unsigned)scr.after, (unsigned)scr.dim, (unsigned)scr.dark,
              tz, net_prov_clock24() ? "true" : "false",
-             (unsigned)net_prov_clock_face(), net_prov_clock_seconds() ? "true" : "false", ota_radio(), base,
+             (unsigned)net_prov_clock_face(), net_prov_clock_seconds() ? "true" : "false",
+#if VFO_HAS_PAN
+             pan_available() ? "true" : "false",
+#endif
+             ota_radio(), base,
              root, ruser, c->radio_pass[0] ? "true" : "false",
              radio_link_name(), client, client_usb ? "true" : "false",
              net_prov_ptt_hold() ? "true" : "false");
@@ -3112,7 +3123,7 @@ static esp_err_t root_get(httpd_req_t *r)
     return send_page(r, index_html_start, index_html_end);
 }
 
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
 #include "spectrum_cfg.h"
 static esp_err_t spectrum_api(httpd_req_t *r)
 {
@@ -3173,7 +3184,7 @@ esp_err_t webcfg_start(void)
     /* An upload ends in esp_ota_end() checking the RSA signature, on this
      * task: at 4608 that left 448 bytes (measured), and 416 more on the path
      * overflowed it. Internal RAM, because the same task writes flash. */
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
     c.max_uri_handlers += 2;
 #endif
     c.stack_size       = 5632;
@@ -3190,7 +3201,7 @@ esp_err_t webcfg_start(void)
     }
 
     static const httpd_uri_t uris[] = {
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
         { .uri = "/api/spectrum", .method = HTTP_GET, .handler = spectrum_api },
         { .uri = "/api/spectrum", .method = HTTP_POST, .handler = spectrum_api },
 #endif

@@ -44,6 +44,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "ptt_fsm.h"
+#include "tci_pan.h"
 #include "tci_parse.h"
 #include "vfo_tune.h"
 
@@ -160,15 +161,36 @@ static size_t      s_rx_len;
 static int64_t     s_greet_deadline_us;
 static bool        s_last_remote_tx;
 static int64_t     s_retry_at_us;      /* 0 = connected or connecting */
-/* Audio reassembly, in PSRAM. Allocated once; never on the hot path. */
+/* Binary reassembly in PSRAM. Only wide type 4 spectrum rows can grow it. */
 #define AUD_CAP 12288
 static uint8_t    *s_aud;
 static size_t      s_aud_len;
-#if VFO_RADIO_THETISSDR
-#include "tci_pan.h"
+#if VFO_RADIO_THETISSDR || TCI_SPECTRUM_EVENT
 #include <stdatomic.h>
-static atomic_bool pan_enabled;
 static atomic_bool pan_streaming;
+#endif
+#if TCI_SPECTRUM_EVENT
+#include "aether_pan.h"
+#include "spectrum_cfg.h"
+
+/* The socket chunk is at most 8192 bytes, so the complete header is
+ * already in s_aud before a row crosses the audio buffer limit. */
+static bool aether_wide_row(size_t bytes)
+{
+    static size_t capacity = AUD_CAP;
+    const tci_audio_hdr_t *h = (const tci_audio_hdr_t *)s_aud;
+    if (!pan_wanted() || s_aud_len < sizeof *h || !aether_pan_header(h, bytes, S.my_trx))
+        return false;
+    if (bytes > capacity) {
+        uint8_t *p = heap_caps_realloc(s_aud, bytes, MALLOC_CAP_SPIRAM);
+        if (!p) return false;
+        s_aud = p;
+        capacity = bytes;
+    }
+    return true;
+}
+#elif VFO_RADIO_THETISSDR
+static atomic_bool pan_enabled;
 static pan_line_t pan_latest;
 static int64_t pan_dds;
 static bool pan_fresh;
@@ -189,7 +211,7 @@ bool pan_read(pan_line_t *line, int64_t *dds)
 {
     portENTER_CRITICAL(&pan_lock);
     bool fresh = pan_fresh;
-    if (fresh) {
+    if (fresh && line) {
         *line = pan_latest;
         *dds = pan_dds;
         pan_fresh = false;
@@ -881,8 +903,10 @@ static void send_tx_audio(const tci_audio_hdr_t *chrono)
 /* The link is gone, however we found out. Runs on the WebSocket task. */
 static void link_lost(void)
 {
-#if VFO_RADIO_THETISSDR
+#if VFO_RADIO_THETISSDR || TCI_SPECTRUM_EVENT
     pan_streaming = false;
+#endif
+#if VFO_RADIO_THETISSDR
     portENTER_CRITICAL(&pan_lock);
     pan_dds = 0;
     pan_fresh = false;
@@ -1003,11 +1027,17 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             break;
         }
         if (e->op_code == 0x02 || (e->op_code == 0x00 && s_aud_len)) {
-            /* Binary: RX audio, delivered in buffer_size chunks. Reassembled
+            /* Binary: audio and display, delivered in buffer_size chunks. Reassembled
              * into PSRAM so the socket buffer can stay small. */
             if (!s_aud) break;
             if (e->payload_offset == 0) s_aud_len = 0;
-            if (s_aud_len + e->data_len <= AUD_CAP) {
+            size_t limit = AUD_CAP;
+#if TCI_SPECTRUM_EVENT
+            if ((size_t)e->payload_offset != s_aud_len) break;
+            if (s_aud_len + e->data_len > AUD_CAP && aether_wide_row(e->payload_len))
+                limit = e->payload_len;
+#endif
+            if (s_aud_len + e->data_len <= limit) {
                 memcpy(s_aud + s_aud_len, e->data_ptr, e->data_len);
                 s_aud_len += e->data_len;
             } else {
@@ -1031,6 +1061,20 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
                 if (s_aud_len >= sizeof *h) {
                     if (h->type == TCI_AUDIO_TYPE_RX)      audio_out_feed(s_aud, s_aud_len);
                     else if (h->type == TCI_AUDIO_TYPE_CHRONO) send_tx_audio(h);
+#if TCI_SPECTRUM_EVENT
+                    else if (h->type == AETHER_SPECTRUM && pan_wanted() && !S.tx && !S.audio_suspend) {
+                        spectrum_cfg_t cfg;
+                        spectrum_read(&cfg);
+                        pan_samples_t row;
+                        if (aether_pan_decode(&row, s_aud, s_aud_len, S.my_trx,
+                                              cfg.v[SP_MIN], cfg.v[SP_MAX])) {
+                            taskENTER_CRITICAL(&S_LOCK);
+                            int64_t vfo = S.tune.f_display;
+                            taskEXIT_CRITICAL(&S_LOCK);
+                            pan_submit(&row, vfo, now_ms());
+                        }
+                    }
+#endif
                 }
                 s_aud_len = 0;
             }
@@ -1316,6 +1360,12 @@ static void tx_task(void *arg)
                 send_cmd("display_dbm_range:0,%d,%d;", next_cfg.v[SP_MIN], next_cfg.v[SP_MAX]);
             pan_active = next_cfg;
             pan_auto(t);
+        }
+#elif TCI_SPECTRUM_EVENT
+        bool want_pan = pan_wanted() && !S.audio_suspend && !S.tx;
+        if (want_pan != pan_streaming) {
+            pan_streaming = want_pan;
+            send_cmd("spectrum_event:%s;", want_pan ? "on" : "off");
         }
 #endif
         if (S.need_sensors_enable) {

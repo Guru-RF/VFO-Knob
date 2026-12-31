@@ -177,6 +177,13 @@ target_link_libraries(test_thetis_settings PRIVATE kv_pure m)
 target_compile_options(test_thetis_settings PRIVATE -Wall -Wextra)
 add_test(NAME test_thetis_settings COMMAND test_thetis_settings)
 
+add_executable(test_pan src/test_pan.c)
+target_link_libraries(test_pan PRIVATE k4_parse)
+target_include_directories(test_pan PRIVATE ${CORE}/include ${FLEX} ${ICOM} ${K4}
+    ${CORE}/../tci_client ${CORE}/../audio/include stub)
+target_compile_options(test_pan PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_pan COMMAND test_pan)
+
 # The second chip's reading of a device's battery (companion/main/batt.c):
 # pure C, taken here as the chip takes it -- the AT commands a headset or a
 # speaker sends come off the air.

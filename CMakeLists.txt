@@ -156,6 +156,13 @@ if(VFO_RADIO STREQUAL "icombt")
     idf_build_set_property(COMPILE_DEFINITIONS "VFO_RADIO_ICOM=1" APPEND)
     idf_build_set_property(COMPILE_DEFINITIONS "VFO_BT_RADIO=1" APPEND)
 endif()
+# Only clients with a supported display stream get the spectrum face.
+if(VFO_RADIO MATCHES "^(thetissdr|aethersdr|openx6x00|multiflex|icom|k4)$")
+    idf_build_set_property(COMPILE_DEFINITIONS "VFO_HAS_PAN=1" APPEND)
+    if(NOT VFO_RADIO STREQUAL "thetissdr")
+        idf_build_set_property(VFO_NATIVE_PAN 1)
+    endif()
+endif()
 # Web SDRs as a second receiver (components/sdr_rx): for the radios with a
 # receiver of their own to set one beside -- not a reflector, nor AetherSDR,
 # which is an SDR already -- and beside an UberSDR, a KiwiSDR. The kiwi

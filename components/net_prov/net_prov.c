@@ -837,14 +837,14 @@ static void load_nvs(void)
     wifis_load();
 }
 
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
 static void spectrum_load(kv_handle_t h);
 #endif
 
 void net_prov_load_settings(void)
 {
     kv_handle_t h = kv();
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
     spectrum_load(h);
 #endif
     size_t len;
@@ -1084,8 +1084,21 @@ void net_prov_hold_station(bool hold)
     if (!hold && !s_connected && s_join != NET_JOIN_TRYING) esp_wifi_connect();
 }
 
-#if VFO_RADIO_THETISSDR
+#if VFO_HAS_PAN
 #include "spectrum_cfg.h"
+#if VFO_RADIO_THETISSDR
+#define SP_KEY "thspec1"
+#elif VFO_RADIO_AETHERSDR
+#define SP_KEY "aespec1"
+#elif VFO_RADIO_OPENX6X00 && !VFO_BT_RADIO
+#define SP_KEY "oxspec1"
+#elif VFO_RADIO_MULTIFLEX
+#define SP_KEY "flexspec1"
+#elif VFO_RADIO_ICOM
+#define SP_KEY "icspec1"
+#elif VFO_RADIO_K4
+#define SP_KEY "k4spec1"
+#endif
 static portMUX_TYPE spectrum_lock = portMUX_INITIALIZER_UNLOCKED;
 static spectrum_cfg_t spectrum_current = { .v = { SP_CLASSIC, 0, 30, 0, 0, -135, -45, 1, 1 } };
 static uint32_t spectrum_revision = 1;
@@ -1098,7 +1111,7 @@ static void spectrum_load(kv_handle_t h)
     /* Keep the original vfo/thspec1 blob for kvstore's NVS migration. */
     spectrum_cfg_t stored;
     size_t n = sizeof stored;
-    if (kv_get_blob(h, "thspec1", &stored, &n) == ESP_OK &&
+    if (kv_get_blob(h, SP_KEY, &stored, &n) == ESP_OK &&
         n == sizeof stored && spectrum_valid(&stored)) spectrum_current = stored;
 }
 
@@ -1120,7 +1133,7 @@ bool spectrum_save(const spectrum_cfg_t *cfg, uint32_t expected)
     bool ok = spectrum_read(&old) == expected;
     if (ok && memcmp(cfg, &old, sizeof old)) {
         kv_handle_t h = kv();
-        ok = kv_set_blob(h, "thspec1", cfg, sizeof *cfg) == ESP_OK &&
+        ok = kv_set_blob(h, SP_KEY, cfg, sizeof *cfg) == ESP_OK &&
              kv_commit_now(h) == ESP_OK;
         if (ok) {
             portENTER_CRITICAL(&spectrum_lock);
