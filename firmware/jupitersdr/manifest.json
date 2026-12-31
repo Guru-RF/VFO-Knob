@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-jupitersdr",
-  "version": "1.37.5",
-  "file": "vfo-knob-jupitersdr-1.37.5.bin",
-  "sha256": "7ca9d4c27bfb0b3baadb2b85a3542c17c14fa2f15ab0b08f706062efe4440a6c",
+  "version": "1.37.6",
+  "file": "vfo-knob-jupitersdr-1.37.6.bin",
+  "sha256": "b5c17770077f4412a1348e9c2e8bcb4e09c63e07338604fc0a868cc55542a9a5",
   "size": 2297856
 }
