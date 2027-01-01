@@ -106,6 +106,16 @@ SLAB_FLAGS := -O1 -g -DLV_CONF_INCLUDE_SIMPLE -Istub -I. -isystem $(LVGL) -I$(UI
               -I$(ROOT)/components/wallclock/include $(FONTS) -Wall -Wextra \
               -Wno-unused-parameter
 PAN_SRC := $(ROOT)/components/radio/radio_pan.c
+# Exercise the Flex client's pan setup and its UDP packets without its
+# sockets, TLS and codec.
+FLEX := $(ROOT)/components/flex_client
+obj/flex_pan.inc: $(FLEX)/flex_client.c Makefile
+	@mkdir -p obj
+	@sed -n -e '/^#define \(PCC_\|OPUS_MAX\|PAN_FPS_IDLE\)/p' \
+	    -e '/^static atomic_bool own_pan;/p; /^bool pan_available(void)/p' \
+	    -e '/^static void on_udp(/,/^}/p; /^static void tame_pan(void)/,/^}/p' $< > $@
+slab_flex: obj/flex_pan.inc $(FLEX)/flex_pan.h
+slab_flex: SLAB_FLAGS += -I$(FLEX)
 slab_flex: PAN_RADIO := VFO_RADIO_MULTIFLEX
 slab_icom: PAN_RADIO := VFO_RADIO_ICOM
 slab_icom: SLAB_FLAGS += -I$(ROOT)/components/icom_client

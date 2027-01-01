@@ -3,7 +3,9 @@
 
 /* SmartSDR VITA-49 class 8003. Ask for twice the plot width and 256
  * vertical pixels. The wire values are big-endian Y coordinates from
- * the top, not power readings. Keep fragments from one frame only. */
+ * the top, not power readings. Keep fragments from one frame only.
+ * The radio ends each packet with a word of zeros and leaves the header's
+ * trailer bit clear, so the bin count, not the length, says where bins end. */
 enum { FLEX_BINS = 2 * PAN_WIDTH };
 typedef struct {
     uint32_t frame;
@@ -19,7 +21,7 @@ static inline bool flex_fft_add(flex_fft_t *f, const uint8_t *p, size_t n)
     if (n < 12) return false;
     unsigned start = fft_be16(p), count = fft_be16(p + 2);
     if (!count || start + count > FLEX_BINS || fft_be16(p + 4) != 2 ||
-        fft_be16(p + 6) != FLEX_BINS || n < 12 + 2 * count || n > 14 + 2 * count)
+        fft_be16(p + 6) != FLEX_BINS || n < 12 + 2 * count)
         return false;
     uint32_t id = (uint32_t)fft_be16(p + 8) << 16 | fft_be16(p + 10);
     if (!f->started || f->frame != id) {
