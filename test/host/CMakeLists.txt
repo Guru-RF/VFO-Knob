@@ -184,6 +184,12 @@ target_include_directories(test_pan PRIVATE ${CORE}/include ${FLEX} ${ICOM} ${K4
 target_compile_options(test_pan PRIVATE -Wall -Wextra -Werror)
 add_test(NAME test_pan COMMAND test_pan)
 
+# The knob's radio page with in-memory TCI status replies, no server or browser.
+find_program(NODE_EXECUTABLE node)
+if(NODE_EXECUTABLE)
+    add_test(NAME test_openx_web COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/openx_web.cjs)
+endif()
+
 # The second chip's reading of a device's battery (companion/main/batt.c):
 # pure C, taken here as the chip takes it -- the AT commands a headset or a
 # speaker sends come off the air.
