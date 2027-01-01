@@ -58,10 +58,9 @@ radio is on, on the same network, and has its TCI server on.
 | **S-meter** | Tap to cycle views, hold for the address card and **LOCK** | S-units, peak held a second; dBm under the reading |
 | **Battery** | — | the knob's own, over the reading, while it runs on it: full to empty by the quarter, green from half its charge up, yellow under that, red at a fifth and below. None on USB power, nor on the air |
 | **AGC** | the AGC editor | AUTO, FAST, SLOW, OFF |
-| **RF.G** | — | greyed: TCI does not carry the RF gain |
 | **Band** | the band editor | the band's own frequency, on a tap on the panel; on an X6200 also FM and AIR, see [On an X6200](#on-an-x6200) |
 | **Mode** | the mode editor | USB, LSB, CW, CW-R, AM, NFM, DIGU, DIGL; on an X6200 also SAM and WFM |
-| **Filter** | the filter editor | its width, on the side of the carrier the mode uses |
+| **FILTER** | tap the label or the number below it | current filter width in Hz |
 | **Frequency** | a digit: the tuning step | the underlined digit is the step; from 1 MHz up the digits under it stay as they are |
 | **Step, RIT** | RIT: its editor, 10 Hz a detent, the first onto the 10 Hz grid | RIT in amber when set |
 | **Volume, mic gain** | their editors | the knob's own levels |
@@ -72,6 +71,18 @@ band. Band and mode change on a tap *on the panel*. Filter, AGC, RIT, volume
 and mic gain apply as you turn, and any tap closes them.
 
 ![MODE: USB](openx6x00/03-mode.svg)
+
+The filter editor opens at the exact width the radio reports. Turn one
+detent to request the next wider or narrower setting immediately. From
+2500 Hz, one detent down selects 2400 Hz and one up selects 2700 Hz.
+
+- In USB, LSB, DIGU and DIGL the knob keeps the edge nearest the carrier
+  where possible.
+- In CW and CW-R the knob uses the filter edges to find the key tone.
+  If the inner edge reaches 0 Hz, it can only use a tone it already knows.
+  If you see **Narrow CW on radio first**, narrow the filter on the radio
+  until the inner edge moves away from 0 Hz, then turn the knob.
+- In WFM the number is the full width across both sides of the carrier.
 
 Unplugged, the knob runs on its own battery and shows its charge at the top
 of the arc, as a phone does. On USB power the charge cannot be read: a knob

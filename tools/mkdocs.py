@@ -412,8 +412,12 @@ def face(pal, dbm=-85, band="40m", mode="LSB", filt="FIL2", digits="  7123" "00"
     else:
         sub, sub_colour = sub or f"{dbm} dBm", md.LABEL
     s += [md.text(180, 83, md.smeter_text(dbm), 20, md.TEXT, 700),
-          md.text(180, 103, esc(sub), 14, sub_colour),
-          md.aux(agc, gain_cap, gain, gain_known)]
+          md.text(180, 103, esc(sub), 14, sub_colour)]
+    if pal == "openx6x00":
+        s += [md.text(108, 83, "AGC", 14, md.LABEL), md.text(108, 102, agc, 14, md.TEXT2),
+              centred(256, 91, "FILTER", 14, md.LABEL)]
+    else:
+        s.append(md.aux(agc, gain_cap, gain, gain_known))
     if mem:
         group, name, line = mem
         s += [md.text(104, 129, group, 20, md.ACCENT), md.text(180, 129, mode, 20, md.TEXT),
@@ -747,8 +751,12 @@ def radio_parts(gain="P.AMP", hold=None):
     left = [(64, 64, "S-meter · hold: the addresses"), (84, 77, "AGC"), (84, 123, "band"),
             (58, 172, "frequency · tap a digit: its step"), (54, 221, "tuning step"),
             (112, 300, "PTT · tap on, tap off")]
-    right = [(204, 77, "S-units, dBm under"), (286, 77, gain), (204, 123, "mode"),
-             (282, 123, "filter"), (176, 222, "RIT"), (244, 222, "volume"), (306, 222, "mic gain")]
+    right = [(204, 77, "S-units, dBm under")]
+    if gain is None:  # Route the mode leader between FILTER and the width.
+        right += [(286, 91, "tap FILTER"), (200, 108, "mode"), (286, 123, "or tap the width in Hz")]
+    else:
+        right += [(286, 77, gain), (204, 123, "mode"), (282, 123, "filter")]
+    right += [(176, 222, "RIT"), (244, 222, "volume"), (306, 222, "mic gain")]
     if hold:
         right.append((248, 300, hold))
     return left, right
@@ -1050,10 +1058,10 @@ def openx6x00_pictures():
     """The openx6x00 firmware: AetherSDR's face and TCI client, over WiFi to
     an X6100 or X6200 on OpenX6X00, in its RF.Guru colours."""
     R = dict(dbm=-86, band="20m", mode="USB", filt="2800", digits=" 14200" "00", active=6,
-             step="100 Hz", agc="AUTO", gain_cap="RF.G", gain="", gain_known=False)
+             step="100 Hz", agc="AUTO")
     f = face("openx6x00", **R)
-    quiet = face("openx6x00", dbm=-127, **{k: v for k, v in R.items() if k != "dbm"})
-    left, right = radio_parts("RF.G · greyed: not over TCI")
+    quiet = face("openx6x00", **dict(R, dbm=-127, filt="--"))
+    left, right = radio_parts(gain=None)
     out = {}
     out["01-face"] = callouts("ox-01", "The OpenX6X00 firmware's face", f, left, right)
     out["02-no-link"] = knob("ox-02", "NO LINK: the radio not reached yet",
