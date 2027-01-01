@@ -271,6 +271,33 @@ target_link_libraries(test_jack_level PRIVATE jack_level m)
 target_compile_options(test_jack_level PRIVATE -Wall -Wextra)
 add_test(NAME test_jack_level COMMAND test_jack_level)
 
+# Exercise the RX input functions with a capture ring in place of FreeRTOS.
+# As in lift.py, take each function through its closing brace in column one.
+set(_audio_src ${CORE}/../audio/audio_out.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_audio_src})
+file(READ ${_audio_src} _audio_code)
+set(_audio_feed "")
+foreach(_fn audio_out_feed_pcm16 audio_out_feed)
+    string(FIND "${_audio_code}" "\nbool ${_fn}(" _start)
+    if(_start LESS 0)
+        message(FATAL_ERROR "Cannot find ${_fn} in audio_out.c")
+    endif()
+    string(SUBSTRING "${_audio_code}" ${_start} -1 _tail)
+    string(FIND "${_tail}" "\n}\n" _end)
+    if(_end LESS 0)
+        message(FATAL_ERROR "Cannot find the end of ${_fn} in audio_out.c")
+    endif()
+    math(EXPR _length "${_end} + 3")
+    string(SUBSTRING "${_tail}" 0 ${_length} _body)
+    string(APPEND _audio_feed "${_body}")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/audio_feed.inc" CONTENT "${_audio_feed}")
+add_executable(test_openx_audio src/test_openx_audio.c)
+target_include_directories(test_openx_audio PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${CORE}/../audio/include stub)
+target_compile_definitions(test_openx_audio PRIVATE VFO_RADIO_OPENX6X00=1)
+target_compile_options(test_openx_audio PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_openx_audio COMMAND test_openx_audio)
+
 # EpiBeam's directions (components/vfo_core/src/beam.c): their names and
 # headings, the dial's steps round and round, a touch's direction, and a
 # beam carried from one array to the other.
