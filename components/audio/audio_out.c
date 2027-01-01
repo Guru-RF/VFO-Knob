@@ -532,8 +532,8 @@ bool audio_out_feed(const void *frame, size_t len)
     s_stats.sample_rate = h->sample_rate;
     s_stats.channels    = h->channels;
 
-#if VFO_RADIO_THETISSDR
-    // Thetis sends individual samples. I2S and both Bluetooth paths consume L/R pairs.
+#if VFO_RADIO_THETISSDR || VFO_RADIO_OPENX6X00
+    // Thetis and OpenX6X00 send individual samples. I2S and both Bluetooth paths consume L/R pairs.
     if (h->sample_rate != AUDIO_RATE_HZ || !count ||
         (h->channels != 1 && h->channels != 2) || count % h->channels ||
         count > avail / (h->format == TCI_AUDIO_FMT_INT16 ? 2 : 4)) return false;
@@ -548,7 +548,7 @@ bool audio_out_feed(const void *frame, size_t len)
 
     while (done < count) {
         size_t chunk = count - done;
-#if VFO_RADIO_THETISSDR
+#if VFO_RADIO_THETISSDR || VFO_RADIO_OPENX6X00
         if (h->channels == 1 && chunk > sizeof tmp / sizeof tmp[0] / 2)
             chunk = sizeof tmp / sizeof tmp[0] / 2;
 #endif
@@ -570,7 +570,7 @@ bool audio_out_feed(const void *frame, size_t len)
             return false;                 /* int24/int32 not requested */
         }
 
-#if VFO_RADIO_THETISSDR
+#if VFO_RADIO_THETISSDR || VFO_RADIO_OPENX6X00
         if (h->channels == 1) {
             // Expand converted float samples backwards within the same scratch buffer.
             for (size_t i = chunk; i > 0; --i) {
