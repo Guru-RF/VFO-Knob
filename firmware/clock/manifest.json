@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-clock",
-  "version": "1.37.7",
-  "file": "vfo-knob-clock-1.37.7.bin",
-  "sha256": "2bf19e56de107daa5258b1ffdd6afb51a9b07b4a04983bee429fa7a99628f5cc",
+  "version": "1.37.8",
+  "file": "vfo-knob-clock-1.37.8.bin",
+  "sha256": "e4450ba39dfcedfd965c992c80cff194e552c099273821cc1ddbfd3007f8bab8",
   "size": 2232320
 }
