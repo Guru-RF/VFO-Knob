@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-multiflex",
-  "version": "1.37.7",
-  "file": "vfo-knob-multiflex-1.37.7.bin",
-  "sha256": "2689cfdc409978a0a1e439285656cf1487493f50529cfe53947228bd8ba31dc2",
+  "version": "1.37.8",
+  "file": "vfo-knob-multiflex-1.37.8.bin",
+  "sha256": "de5e83eaca354a934bb94c67fcef9874ae5fd7bc178b291c23ddc3f7f84adf52",
   "size": 2625536
 }
