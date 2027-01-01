@@ -3154,8 +3154,117 @@ static void runs(const char *dir)
 #endif /* VFO_BT_RADIO */
 #elif VFO_RADIO_OPENX6X00 && VFO_HAS_PAN
 #include "aether_pan.h"
+static void openx_controls(const char *dir)
+{
+    ui_commit_t c;
+    base();
+    st.has_sam = true;
+    st.f_max = 137000000;
+    strcpy(st.agc, "auto");
+    st.filt_lo = 300;
+    st.filt_hi = 2800;
+    settle(); quiet();
+    where = "X6200 filter label and width both open the exact value";
+    picture(dir, "openx-filter-face");
+    CHECK(shown("2500") && !shown("RF.G"));
+    const int taps[][2] = {{256, 122}, {252, 78}, {252, 103}, {256, 145}};
+    for (unsigned i = 0; i < sizeof taps / sizeof taps[0]; ++i) {
+        tap_at(taps[i][0], taps[i][1], 70);
+        CHECK(ui_edit_active() && shown("2500 Hz") && !pan_wanted());
+        if (!i) picture(dir, "openx-filter-editor");
+        if (ui_edit_active()) tap_at(180, 176, 70);
+        CHECK(!commit(&c) && !ptt() && ui_take_step_request() == 0);
+        if (pan_wanted()) { profile.v[SP_VIEW] = SP_CLASSIC; ++revision; run(100); }
+    }
+
+    /* Drive real touches and encoder detents, inspect the request and feed
+     * the resulting TCI edges back as the radio state. */
+    const struct { const char *mode; int lo, hi, turn, want_lo, want_hi, width; } cases[] = {
+        {"usb", 300, 2800, -1, 300, 2700, 2400}, {"usb", 50, 2950, 1, 50, 3050, 3000},
+        {"lsb", -2800, -300, 1, -3000, -300, 2700}, {"digl", -3700, -100, 1, -6000, 0, 6000},
+        {"cw", 100, 1100, -1, 250, 950, 700}, {"cwr", -1100, -100, -2, -850, -350, 500},
+        {"am", 0, 2700, 1, 0, 3000, 3000}, {"sam", 0, 4000, -1, 0, 3600, 3600},
+        {"nfm", 0, 6000, -1, 0, 3600, 3600}, {"wfm", 0, 8000, -1, 0, 7000, 14000},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        where = st.mode = cases[i].mode;
+        st.filt_lo = cases[i].lo; st.filt_hi = cases[i].hi; run(100);
+        tap_at(256, 122, 80);
+        ui_edit_rotate(cases[i].turn); run(60);
+        CHECK(commit(&c) && c.live && c.have_filter);
+        CHECK(c.filt_lo == cases[i].want_lo && c.filt_hi == cases[i].want_hi);
+        st.filt_lo = cases[i].want_lo; st.filt_hi = cases[i].want_hi; run(100);
+        char text[24];
+        snprintf(text, sizeof text, "%d Hz", cases[i].width);
+        CHECK(shown(text));
+        tap_at(180, 176, 80);
+        snprintf(text, sizeof text, "%d", cases[i].width);
+        CHECK(shown(text) && !ui_edit_active() && !commit(&c));
+    }
+
+    where = "a previous echo must not unwind a quick reversal";
+    st.mode = "cw"; st.filt_lo = 100; st.filt_hi = 1100; run(100);
+    tap_at(256, 122, 80);
+    ui_edit_rotate(-1); run(60); CHECK(commit(&c) && c.filt_hi == 950);
+    ui_edit_rotate(1);  run(60); CHECK(commit(&c) && c.filt_hi == 1100);
+    st.filt_lo = 250; st.filt_hi = 950; run(100);
+    CHECK(shown("1000 Hz"));
+    ui_edit_rotate(-1); run(60); CHECK(commit(&c) && c.filt_hi == 950);
+    st.mode = "wfm"; st.filt_lo = 0; st.filt_hi = 8000; run(100);
+    CHECK(shown("16000 Hz"));
+    ui_edit_rotate(-1); run(60); CHECK(commit(&c) && c.filt_hi == 7000);
+    st.mode = "cw"; st.filt_lo = 100; st.filt_hi = 1100; run(100);
+    CHECK(shown("1000 Hz"));
+
+    where = "CW tone survives a wide filter, never inferred from a clipped edge";
+    ui_edit_rotate(1); run(60);
+    CHECK(commit(&c) && c.filt_lo == 0 && c.filt_hi == 1500);
+    st.filt_lo = 0; st.filt_hi = 1500; run(100);
+    ui_edit_rotate(-1); run(60);
+    CHECK(commit(&c) && c.filt_lo == 100 && c.filt_hi == 1100);
+    run(1200);
+    CHECK(shown("1500 Hz"));  /* no reply to that last turn */
+    st.mode = "cwr"; st.filt_lo = -1500; st.filt_hi = 0; run(100);
+    CHECK(shown("Narrow CW on radio first"));
+    st.mode = "cw"; st.filt_lo = 100; st.filt_hi = 1100; run(100);
+    st.link_ok = false; run(100);
+    st.filt_lo = 0; st.filt_hi = 1500;
+    st.link_ok = true; run(100);
+    tap_at(256, 122, 80);
+    ui_edit_rotate(-1); run(60);
+    CHECK(!commit(&c) && shown("Narrow CW on radio first"));
+    st.filt_lo = 500; st.filt_hi = 900; run(100);
+    CHECK(shown("400 Hz"));
+    ui_edit_rotate(1); run(60);
+    CHECK(commit(&c) && c.filt_lo == 450 && c.filt_hi == 950);
+    /* A tone of 700 Hz cannot have produced this clipped 1000 Hz filter. */
+    st.filt_lo = 0; st.filt_hi = 1000; run(100);
+    ui_edit_rotate(-1); run(60);
+    CHECK(!commit(&c) && shown("1000 Hz") && shown("Narrow CW on radio first"));
+    after();
+
+    where = "neighbouring controls, frequency digits and X6200 receive bands";
+    const struct { int x, y; const char *title; } controls[] = {
+        {105, 85, "AGC"}, {104, 145, "BAND"}, {180, 145, "MODE"},
+        {156, 208, "RIT"}, {220, 209, "VOLUME"}, {282, 210, "MIC GAIN"},
+    };
+    for (unsigned i = 0; i < sizeof controls / sizeof controls[0]; ++i) {
+        tap_at(controls[i].x, controls[i].y, 70);
+        CHECK(ui_edit_active() && shown(controls[i].title) && !ptt());
+        if (ui_edit_active()) tap_at(180, 55, 70);
+    }
+    (void)ui_take_step_request();
+    tap_at(256, 174, 70);
+    CHECK(!ui_edit_active() && ui_take_step_request() == 100);
+    st.freq_hz = 100000000; run(100); CHECK(shown("FM"));
+    st.freq_hz = 110000000; run(100); CHECK(!shown("FM") && !shown("AIR"));
+    st.freq_hz = 118000000; run(100); CHECK(shown("AIR"));
+    st.has_sam = false; run(100); CHECK(!shown("AIR"));
+}
+
 static void runs(const char *dir)
 {
+    openx_controls(dir);
     where = "OpenX6X00 type 4, radio already clipped the left edge to 0 Hz";
     base();
     st.freq_hz = 100000;

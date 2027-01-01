@@ -656,6 +656,18 @@ static bool      s_mem_face;
 #define AUX_IN   40
 #define AUX_OUT  118
 #define AUX_TOP  60
+
+/* On OpenX6X00 use the space either side of the frequency ink (153..186)
+ * for the adjacent controls. Keep the underline at 204 with the digits. */
+#if VFO_RADIO_OPENX6X00
+#define BAND_ROW_END  150
+#define DIGIT_TOP     150
+#define DIGIT_END     208
+#else
+#define BAND_ROW_END  140
+#define DIGIT_TOP     144
+#define DIGIT_END     212
+#endif
 static lv_obj_t *s_pwr_arc, *s_rx_ticks, *s_tx_ticks;
 
 /* Mic level on AetherSDR's own scale -- the P/CW applet's Level gauge: -40 to
@@ -1206,7 +1218,9 @@ static int32_t s_edit_rit;
 static int8_t  s_edit_gain, s_edit_gmin, s_edit_gmax, s_edit_gstep;
 static int     s_edit_pct;             /* RF GAIN and POWER, 0-100 */
 static int     s_edit_bal;             /* BALANCE, -100..100 */
+#if !VFO_RADIO_OPENX6X00
 static bool    s_edit_lsb;   /* passband sits below the carrier */
+#endif
 static uint8_t s_volume = 40;
 static uint8_t s_vol_drawn;            /* the VOLUME its editor shows */
 static bool    s_meters_on = true;      /* the telephone's call meters drawn */
@@ -1251,12 +1265,12 @@ static const char *AGCS[]  = { "fast","slow","off" };
 #elif VFO_RADIO_OPENX6X00
 /* The modes and AGCs OpenX6X00's TCI server names (src/tci_server.c): an
  * X6200's, with synchronous AM and wide FM; an X6100's, without (its
- * modulations_list says which). TCI carries no RF gain: shown greyed, as on
- * AetherSDR. */
+ * modulations_list says which). TCI carries no RF gain, so its space
+ * extends the filter control immediately below it. */
 static const char *MODES[] = { "usb","lsb","cw","cwr","am","sam","nfm","wfm","digu","digl" };
 static const char *MODES_NO_SAM[] = { "usb","lsb","cw","cwr","am","nfm","digu","digl" };
 static const char *AGCS[]  = { "auto","fast","slow","off" };
-#define GAIN_CAPTION "RF.G"
+#define GAIN_CAPTION "FILTER"
 #elif VFO_RADIO_JUPITERSDR
 /* The modes Zeus SDR's TCI server names (Tci/TciProtocol.cs), CW by its
  * sideband, and its AGCs -- MEDIUM as "med", which it takes too, to fit the
@@ -1422,6 +1436,82 @@ static bool filter_centred(const char *m)
 static const int32_t FILTERS[] = { 250, 500, 700, 1000, 1500, 1800, 2100,
                                    2400, 2700, 3000, 3600, 6000 };
 #define N_FILTERS ((int)(sizeof FILTERS / sizeof FILTERS[0]))
+#endif
+
+#if VFO_RADIO_OPENX6X00
+/* OpenX6X00's rx_filter_band gives signed edges. Its SettingsManager
+ * reports the difference as bandwidth except in WFM (twice the edge).
+ * CW's filter is centred on the operator's key tone, not on the carrier. */
+static struct {
+    int32_t width, selected, inner, tone;
+    char mode[8];
+    int8_t radio;
+    bool x6200, cw, wfm, from_zero, lower;
+} ox_filter;
+
+static bool openx_read_filter(const ui_state_t *st)
+{
+    const char *m = st->mode ? st->mode : "";
+    const bool had_tone = ox_filter.tone != 0;
+    /* st->mode points into the client's reusable status buffer. */
+    const bool changed = strcasecmp(m, ox_filter.mode) || ox_filter.radio != st->radio_sel ||
+                         ox_filter.x6200 != st->has_sam;
+    if (changed) {
+        strlcpy(ox_filter.mode, m, sizeof ox_filter.mode);
+        ox_filter.radio = st->radio_sel;
+        ox_filter.x6200 = st->has_sam;
+        ox_filter.tone = 0;
+        ox_filter.cw = !strcasecmp(m, "cw") || !strcasecmp(m, "cwr");
+        ox_filter.lower = !strcasecmp(m, "lsb") || !strcasecmp(m, "digl") || !strcasecmp(m, "cwr");
+        ox_filter.wfm = !strcasecmp(m, "wfm");
+        ox_filter.from_zero = ox_filter.wfm || !strcasecmp(m, "am") || !strcasecmp(m, "sam") ||
+                              !strcasecmp(m, "nfm");
+    }
+    const int64_t lo = ox_filter.lower ? -(int64_t)st->filt_hi : st->filt_lo;
+    const int64_t hi = ox_filter.lower ? -(int64_t)st->filt_lo : st->filt_hi;
+    const bool valid = st->link_ok && *m && lo >= 0 && hi > lo && hi <= 8000;
+    ox_filter.width = valid ? (ox_filter.wfm ? 2 * hi : hi - lo) : 0;
+    ox_filter.inner = valid ? lo : 0;
+    /* A wide CW filter can reach zero. Keep the last unambiguous centre
+     * only while still receiving CW on this link. */
+    if (!valid || !ox_filter.cw) ox_filter.tone = 0;
+    else if (lo > 0) {
+        const int32_t tone = lo + (hi - lo) / 2;
+        ox_filter.tone = tone >= 400 && tone <= 1200 ? tone : 0;
+    } else if (ox_filter.tone > hi / 2) ox_filter.tone = 0;
+    return changed || !valid || had_tone != (ox_filter.tone != 0);
+}
+
+static bool openx_filter_turn(int detents)
+{
+    if (!ox_filter.width || (ox_filter.cw && !ox_filter.tone)) return false;
+    /* Start at the actual width, even between presets. A first detent
+     * steps to the next width in its direction, without skipping one. */
+    static const int32_t wide[] = { 8000, 10000, 12000, 14000, 16000 };
+    const int n = N_FILTERS + (ox_filter.wfm ? (int)(sizeof wide / sizeof wide[0]) : 0);
+    const int dir = detents > 0 ? 1 : -1;
+    const int32_t old = ox_filter.selected;
+    for (int i = dir > 0 ? 0 : n - 1; i >= 0 && i < n; i += dir) {
+        const int32_t w = i < N_FILTERS ? FILTERS[i] : wide[i - N_FILTERS];
+        if (dir > 0 ? w <= old : w >= old) continue;
+        ox_filter.selected = w;
+        detents -= dir;
+        if (!detents) break;
+    }
+    return old != ox_filter.selected;
+}
+
+static void openx_filter_edges(int32_t *lo, int32_t *hi)
+{
+    const int32_t w = ox_filter.selected;
+    int32_t a = ox_filter.inner;
+    if (ox_filter.cw) a = LV_MAX(0, ox_filter.tone - w / 2);
+    else if (ox_filter.from_zero) a = 0;
+    else a = LV_MIN(a, 6000 - w);  /* keep the sideband's inner edge if possible */
+    const int32_t b = ox_filter.wfm ? w / 2 : a + w;
+    *lo = ox_filter.lower ? -b : a;
+    *hi = ox_filter.lower ? -a : b;
+}
 #endif
 /* A radio with filter presets (the IC-705's FIL1-3) is offered those instead
  * of widths: its widths belong to each preset, set on the radio. */
@@ -1667,6 +1757,11 @@ RADIO_ONLY static const char *band_of(int64_t hz)
     if (m >= 24890  && m <= 24990)  return "12m";
     if (m >= 28000  && m <= 29700)  return "10m";
     if (m >= 50000  && m <= 54000)  return "6m";
+#if VFO_RADIO_OPENX6X00
+    /* The X6200's two extra receive bands (OpenX6X00 bands 112 and 113). */
+    if (s_last.has_sam && hz >= 87500000 && hz <= 108000000) return "FM";
+    if (s_last.has_sam && hz >= 118000000 && hz <= 137000000) return "AIR";
+#endif
 #if VFO_RADIO_ICOM
     if (m >= 70000  && m <= 70500)  return "4m";        /* the IC-7300MK2's */
 #endif
@@ -1896,7 +1991,12 @@ static void edit_render(void)
     case ED_FILTER:
         title = "FILTER";
         if (s_edit_presets) snprintf(v, sizeof v, "FIL%d", s_edit_idx + 1);
+#if VFO_RADIO_OPENX6X00
+        else if (!ox_filter.selected) snprintf(v, sizeof v, "--");
+        else snprintf(v, sizeof v, "%ld Hz", (long)ox_filter.selected);
+#else
         else                snprintf(v, sizeof v, "%ld Hz", (long)FILTERS[s_edit_idx]);
+#endif
         break;
     case ED_AGC:
         title = "AGC";
@@ -2076,6 +2176,13 @@ static void edit_render(void)
         else              snprintf(h, sizeof h, "%s  -  tap to switch",
                                    s_edit_idx < s_last.n_radios_direct ? "LAN" : s_last.radio_via);
         lv_label_set_text(s_edit_hint, h);
+#if VFO_RADIO_OPENX6X00
+    } else if (s_edit == ED_FILTER || s_edit == ED_AGC || s_edit == ED_RIT ||
+               s_edit == ED_VOL || s_edit == ED_MIC) {
+        lv_label_set_text(s_edit_hint, s_edit == ED_FILTER && !ox_filter.width ? "Waiting for radio" :
+                          s_edit == ED_FILTER && ox_filter.cw && !ox_filter.tone ? "Narrow CW on radio first" :
+                          "turn to adjust  -  tap to close");
+#endif
     } else if (other_ear()) {
         lv_label_set_text(s_edit_hint, "in the left ear");
 #if OWN_BANDS
@@ -2158,6 +2265,7 @@ static int index_of_agc(const char *a)
     return 0;
 }
 
+#if !VFO_RADIO_OPENX6X00
 static int nearest_filter(int32_t w)
 {
     int best = 0;
@@ -2168,6 +2276,7 @@ static int nearest_filter(int32_t w)
     }
     return best;
 }
+#endif
 
 #if !OWN_BANDS
 /* A band the radio tunes: all of them, until it has said where it tunes --
@@ -2253,6 +2362,9 @@ static void edit_open(edit_t what, const ui_state_t *st)
             s_edit_idx = st->filter_no - 1;
             break;
         }
+#if VFO_RADIO_OPENX6X00
+        ox_filter.selected = ox_filter.width;
+#else
         s_edit_idx = nearest_filter(st->filt_hi - st->filt_lo);
         /* Remember which side of the carrier this mode uses. Applying a
          * positive passband to LSB mutes the radio, which reads as a hardware
@@ -2261,6 +2373,7 @@ static void edit_open(edit_t what, const ui_state_t *st)
                      (st->mode && (strcasecmp(st->mode, "lsb") == 0 ||
                                    strcasecmp(st->mode, "cwr") == 0 ||
                                    strcasecmp(st->mode, "digl") == 0));
+#endif
         break;
     case ED_AGC:    s_edit_idx = index_of_agc(st->agc); break;
     case ED_GROUP:  s_edit_idx = st->mem_group; break;
@@ -2386,6 +2499,9 @@ static void edit_fill(void)
             break;
         }
         s_commit.have_filter = true;
+#if VFO_RADIO_OPENX6X00
+        openx_filter_edges(&s_commit.filt_lo, &s_commit.filt_hi);
+#else
         int32_t w = FILTERS[s_edit_idx];
 #if VFO_RADIO_UBERSDR
         /* UberSDR's edges: 50 Hz off the carrier for a sideband, as its own
@@ -2427,6 +2543,7 @@ static void edit_fill(void)
          * 100..3000 came back from the radio as 2900. */
         if (s_edit_lsb) { s_commit.filt_lo = -(100 + w); s_commit.filt_hi = -100;    }
         else            { s_commit.filt_lo = 100;        s_commit.filt_hi = 100 + w; }
+#endif
         break;
     }
     case ED_AGC:
@@ -2655,6 +2772,14 @@ static void edit_rotate_now(int32_t detents)
         { int n; modes(&n); if (s_edit_idx >= n) s_edit_idx = n - 1; }
         break;
     case ED_FILTER: {
+#if VFO_RADIO_OPENX6X00
+        if (!s_edit_presets) {
+            if (!openx_filter_turn(detents)) { lvgl_port_unlock(); return; }
+            s_edit_moved = true;
+            s_edit_turned = lv_tick_get();
+            break;
+        }
+#endif
         const int n = s_edit_presets ? N_PRESETS : N_FILTERS;
         s_edit_idx += detents;
         if (s_edit_idx < 0) s_edit_idx = 0;
@@ -3099,10 +3224,15 @@ static bool aux_spot(lv_point_t p)
     if (REFLECTOR_FACE || p.y < AUX_TOP || p.y >= 104 || !s_last.link_ok || s_last.tx)
         return false;
     const int dx = p.x - CX;
+#if VFO_RADIO_OPENX6X00
+    /* AGC on the left, the filter caption over the width on the right. */
+    return (dx <= -AUX_IN && dx >= -AUX_OUT) || (dx > 38 && dx <= AUX_OUT);
+#else
     /* An UberSDR's SNR, where the AGC is, is only a reading; a Kiwi has an
      * AGC to set there. */
     return (dx <= -AUX_IN && dx >= -AUX_OUT && !UBER_FACE && !OWRX_FACE && !WSDR_FACE) ||
            (dx >= AUX_IN && dx <= AUX_OUT && (s_last.have_gain || OWRX_FACE || WSDR_FACE));
+#endif
 }
 
 /* --- the SSTV viewer (a receiver's face) ---------------------------------- */
@@ -7451,8 +7581,12 @@ static void tap(lv_point_t p, uint32_t held)
 
     /* AGC left of the S-unit readout, the gain right of it. */
     if (aux_spot(p)) {
+#if VFO_RADIO_OPENX6X00
+        edit_open(p.x < CX ? ED_AGC : ED_FILTER, &s_last);
+#else
         /* An OpenWebRX's squelch is where the gain is. */
         edit_open(p.x < CX ? ED_AGC : OWRX_FACE || WSDR_FACE ? ED_SQUELCH : ED_GAIN, &s_last);
+#endif
         return;
     }
 
@@ -7482,7 +7616,7 @@ static void tap(lv_point_t p, uint32_t held)
     const bool mem = s_last.mem_state != UI_MEM_OFF;
     /* band | mode | filter -- in memory mode the band's place holds the group.
      * A reflector's talkgroup is chosen with the dial, not an editor. */
-    if (p.y >= 104 && p.y < 140) {
+    if (p.y >= 104 && p.y < BAND_ROW_END) {
         if (REFLECTOR_FACE) return;
         if      (p.x < CX - 38) {
             /* No group to choose where it is the band (the IC-9700), or
@@ -7496,7 +7630,7 @@ static void tap(lv_point_t p, uint32_t held)
         return;
     }
     /* frequency digits -> step decade; a channel has no digits to pick */
-    if (p.y >= 144 && p.y < 212) {
+    if (p.y >= DIGIT_TOP && p.y < DIGIT_END) {
         if (mem || REFLECTOR_FACE) return;
         s_active_dig = nearest_digit(p.x);
         s_step_req   = dig_steps()[s_active_dig];
@@ -8714,8 +8848,13 @@ static void build(void)
     s_agc_cap  = mklabel(&lv_font_montserrat_14, C_LABEL, CX - AUX_DX, 78,
                          UBER_FACE ? "SNR" : OWRX_FACE ? "USERS" : WSDR_FACE ? "" : "AGC");
     s_agc_val  = mklabel(&lv_font_montserrat_14, C_DISABLED, CX - AUX_DX, 97, "--");
+#if VFO_RADIO_OPENX6X00
+    s_gain_cap = mklabel(&lv_font_montserrat_14, C_LABEL, CX + 76, 91, GAIN_CAPTION);
+    s_gain_val = mklabel(&lv_font_montserrat_14, C_DISABLED, CX + AUX_DX, 97, "");
+#else
     s_gain_cap = mklabel(&lv_font_montserrat_14, C_DISABLED, CX + AUX_DX, 78, GAIN_CAPTION);
     s_gain_val = mklabel(&lv_font_montserrat_14, C_DISABLED, CX + AUX_DX, 97, "--");
+#endif
 #if REFLECTOR_FACE
     /* A reflector has no AGC or gain: a lock for the talkgroup and a mute for
      * its audio take their places, each toggled by a tap. */
@@ -10135,6 +10274,22 @@ void ui_update(const ui_state_t *st)
     if (!lvgl_port_lock(20)) return;      /* never block the caller */
 #endif
     s_last = *st;                         /* editors open on the live value */
+#if VFO_RADIO_OPENX6X00
+    const bool filter_reset = openx_read_filter(st);
+    if (s_edit == ED_FILTER && !s_edit_presets) {
+        /* Don't undo a quick turn with an earlier echo. Once the last
+         * request settles the radio's actual width wins, even on refusal. */
+        if (!st->link_ok) edit_close();
+        else {
+            if (filter_reset || lv_tick_elaps(s_edit_turned) >= 750)
+                s_edit_moved = false;
+            if (!s_edit_moved && (ox_filter.selected != ox_filter.width || (filter_reset && ox_filter.width))) {
+                ox_filter.selected = ox_filter.width;
+                edit_render();
+            }
+        }
+    }
+#endif
     if (dial_busy()) level_cancel();
     /* Held to transmit, and the link gone (or the radio a receiver now): the
      * over ends here. Back, the link keys nothing until a new press. */
@@ -10452,7 +10607,12 @@ void ui_update(const ui_state_t *st)
         set_text(s_mode, up);
     }
     if (st->filter_no) snprintf(tb, sizeof tb, "FIL%u", (unsigned)st->filter_no);
+#if VFO_RADIO_OPENX6X00
+    else if (!ox_filter.width) snprintf(tb, sizeof tb, "--");
+    else snprintf(tb, sizeof tb, "%ld", (long)ox_filter.width);
+#else
     else               snprintf(tb, sizeof tb, "%ld", (long)(st->filt_hi - st->filt_lo));
+#endif
     set_text(s_filt, tb);
     set_text(s_step_lbl, mem ? "MEM" : step_name(st->step_hz));
 #endif
@@ -10494,7 +10654,7 @@ void ui_update(const ui_state_t *st)
     set_text(s_gain_val, st->squelch_pct ? "ON" : "OPEN");
     set_text_color(s_gain_val, st->squelch_pct ? C_TEXT2 : C_LABEL);
     set_text_color(s_gain_cap, C_LABEL);
-#else
+#elif !VFO_RADIO_OPENX6X00
     if (st->have_gain) gain_label(st, st->gain, tb, sizeof tb);
     set_text(s_gain_val, st->have_gain ? tb : "--");
     set_text_color(s_gain_val, st->have_gain ? C_TEXT2 : C_DISABLED);
