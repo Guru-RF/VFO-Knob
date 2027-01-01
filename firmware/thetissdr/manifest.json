@@ -1,7 +1,7 @@
 {
   "project": "vfo-knob-thetissdr",
-  "version": "1.37.7",
-  "file": "vfo-knob-thetissdr-1.37.7.bin",
-  "sha256": "6c413aea9ca67305bf8c49386a9bf5971528da705383cd0ab0141ee81ccbbad7",
+  "version": "1.37.8",
+  "file": "vfo-knob-thetissdr-1.37.8.bin",
+  "sha256": "448b45c30b55dee98c7323cadbddc2a6a83cc8aad66109d7b829a922b990a0ab",
   "size": 2297856
 }
