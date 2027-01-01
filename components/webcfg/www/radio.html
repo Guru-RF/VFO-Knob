@@ -202,6 +202,8 @@ body.tx main section.ctl{opacity:.45;pointer-events:none}
 const $=id=>document.getElementById(id);
 /* Per radio: its face's colours, modes, AGC and gain caption (components/ui/ui.c). */
 const PAL={
+ openx6x00:{bg:'#08090c',panel:'#13161d',panel2:'#1b1f29',line:'#334155',text:'#f1f5f9',text2:'#cbd5e1',label:'#94a3b8',dim:'#475569',
+       accent:'#e5a823','accent-hi':'#f2d886',on:'#08090c',danger:'#f87171',tx:'#b91c1c',meter:'#cbd5e1',ok:'#34d399'},
  icom:{bg:'#000000',panel:'#141a24',panel2:'#0b1018',line:'#232b38',text2:'#c0c8d4',label:'#707884',dim:'#3a4048',
        accent:'#2f7bff','accent-hi':'#5a9bff',danger:'#ff3030',tx:'#e60012',meter:'#3fa9ff'},
  multiflex:{bg:'#000000',panel:'#0c1622',panel2:'#070e17',line:'#1c2a3a',text2:'#c9d2dc',label:'#7d8792',dim:'#3a424c',
@@ -224,10 +226,11 @@ const PAL={
        accent:'#4fb3ff','accent-hi':'#80c8ff',on:'#000000',warn:'#f2c14e',danger:'#ff5a5a',tx:'#ff5a5a',meter:'#3ddc84',
        ok:'#3ddc84'}};
 const NAME={thetissdr:'ThetisSDR',icom:'Icom',multiflex:'FlexRadio',k4:'Elecraft K4',jupitersdr:'Zeus SDR',aethersdr:'AetherSDR',ubersdr:'UberSDR',kiwi:'Kiwi888',
-  owrx:'OpenWebRX',websdr:'WebSDR'};
+  owrx:'OpenWebRX',websdr:'WebSDR',openx6x00:'OpenX6X00'};
 const ML={usb:'USB',lsb:'LSB',cw:'CW',cwr:'CW-R',cwu:'CWU',cwl:'CWL',am:'AM',sam:'SAM',sal:'SAL',sau:'SAU',dsb:'DSB',
   fm:'FM',nfm:'NFM',nbfm:'NBFM',wfm:'WFM',rtty:'RTTY',digu:'DIGU',digl:'DIGL'};
 const MODES={icom:['usb','lsb','cw','cwr','am','fm','rtty','digu','digl'],
+  openx6x00:['usb','lsb','cw','cwr','am','sam','nfm','wfm','digu','digl'],
   multiflex:['usb','lsb','cw','am','sam','fm','nfm','digu','digl','rtty'],
   k4:['usb','lsb','cw','cwr','am','fm','digu','digl'],
   thetissdr:['usb','lsb','cwu','cwl','am','sam','dsb','fm','digu','digl'],
@@ -237,9 +240,10 @@ const MODES={icom:['usb','lsb','cw','cwr','am','fm','rtty','digu','digl'],
   kiwi:['usb','lsb','cw','am','sam','sal','sau','nbfm'],
   owrx:['usb','lsb','cw','am','sam','nfm','wfm'],websdr:['usb','lsb','cw','am','sam','nfm']};
 const AGCS={icom:['fast','mid','slow'],multiflex:['fast','med','slow','off'],k4:['fast','slow','off'],
+  openx6x00:['auto','fast','slow','off'],
   thetissdr:['fast','med','slow','long','fixed'],jupitersdr:['fast','med','slow','long','fixed'],aethersdr:['fast','med','slow','off'],
   ubersdr:[],kiwi:['fast','med','slow'],owrx:[],websdr:[]};
-const GAINCAP={thetissdr:'RF.G',icom:'P.AMP',multiflex:'RF.G',k4:'RF.G',jupitersdr:'RF.G',aethersdr:'RF.G',ubersdr:'Noise filter',kiwi:'Noise filter',owrx:'',websdr:''};
+const GAINCAP={openx6x00:'RF.G',thetissdr:'RF.G',icom:'P.AMP',multiflex:'RF.G',k4:'RF.G',jupitersdr:'RF.G',aethersdr:'RF.G',ubersdr:'Noise filter',kiwi:'Noise filter',owrx:'',websdr:''};
 /* An UberSDR, a KiwiSDR and an OpenWebRX only receive: no RIT or microphone,
  * and their passbands by mode (the knob's ui.c) -- an UberSDR's SNR where
  * the AGC is. */
@@ -270,6 +274,8 @@ const edges=(m,w)=>{
 const BANDS=[['160m',1840000],['80m',3700000],['60m',5355000],['40m',7100000],['30m',10130000],['20m',14100000],
   ['17m',18120000],['15m',21200000],['12m',24940000],['10m',28400000],['6m',50200000],['2m',144300000],['70cm',432200000]];
 const WIDTHS=[1800,2100,2400,2700,3000,3600];
+const X6WIDTHS=[250,500,700,1000,1500,...WIDTHS,6000];
+const X6WFM=[...X6WIDTHS,8000,10000,12000,14000,16000];
 const STEPS=[[10,'10 Hz'],[100,'100 Hz'],[1000,'1 kHz'],[10000,'10 kHz'],[100000,'100 kHz']];
 let RADIO='icom',R=null,step=1000,touched={};
 /* The channel step (GitHub #34): a button beside the decades where one is set,
@@ -291,8 +297,55 @@ function stepsSync(){
 }
 const lsbSide=m=>['lsb','cwr','cwl','digl'].includes(m);
 
+/* OpenX6X00 reports passband edges. In CW the low edge clips at zero,
+ * so remember the tone only while the same radio and CW mode stay linked. */
+let cwTone=0,cwSession='';
+const innerEdge=()=>lsbSide(R.mode)?-R.hi:R.lo;
+function x6Width(){
+  const low=innerEdge(),high=lsbSide(R.mode)?-R.lo:R.hi;
+  if(!R.ready||!R.mode||!(low>=0&&high>low&&high<=8000))return 0;
+  return R.mode==='wfm'?2*high:high-low;
+}
+function x6Filter(w){
+  if(!x6Width())return toast('Waiting for radio filter');
+  const m=R.mode;
+  if(m==='wfm')return set({lo:0,hi:w/2});
+  if(['am','sam','nfm'].includes(m))return set({lo:0,hi:w});
+  let low=Math.min(innerEdge(),6000-w);
+  if(m==='cw'||m==='cwr'){
+    if(!cwTone)return toast('Narrow CW on radio first');
+    low=Math.max(0,cwTone-w/2);
+  }
+  set(lsbSide(m)?{lo:-(low+w),hi:-low}:{lo:low,hi:low+w});
+}
+function x6Controls(width){
+  const session=width&&(R.mode==='cw'||R.mode==='cwr')?R.model+'/'+R.mode+'/'+(R.radios?.sel??0):'';
+  if(session!==cwSession){cwSession=session;cwTone=0}
+  if(session&&innerEdge()>0){
+    const tone=innerEdge()+Math.floor(width/2);
+    cwTone=tone>=400&&tone<=1200?tone:0;
+  }else if(cwTone>width/2)cwTone=0;
+  const modes=MODES[RADIO].filter(m=>R.model==='X6200'||(m!=='sam'&&m!=='wfm'));
+  if($('modes').children.length!==modes.length)
+    btns($('modes'),modes.map(m=>[m,ML[m]]),m=>set({mode:m}));
+  const widths=R.mode==='wfm'?X6WFM:X6WIDTHS;
+  if($('filters').children.length!==widths.length)
+    btns($('filters'),widths.map(w=>[w,w<1000?String(w):w/1000+'k']),x6Filter);
+  mark($('filters'),width);
+}
+
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),2600)}
 function fmt(hz){const s=String(Math.round(hz)).padStart(7,'0');return s.slice(0,-6)+'.'+s.slice(-6,-3)+'.'+s.slice(-3)}
+function frequency(text){
+  /* Keep all three groups when pasting the dial, including the Hz. */
+  const t=text.replace(',','.').replace(/^(\d+\.\d{3})\.(\d{3})(?:\s*MHz)?$/i,'$1$2');
+  const parts=/^(\d+(?:\.\d*)?|\.\d+)\s*(MHz|kHz|Hz)?$/i.exec(t);
+  if(!parts)return NaN;
+  const value=Number(parts[1]);
+  if(parts[2])return value*{mhz:1e6,khz:1e3,hz:1}[parts[2].toLowerCase()];
+  /* Without a unit, a point means MHz and whole numbers under 100000 are kHz. */
+  return parts[1].includes('.')?value*1e6:value<100000?value*1e3:value;
+}
 function btns(el,items,onclick){el.innerHTML='';for(const [v,label] of items){const b=document.createElement('button');
   b.textContent=label;b.dataset.v=v;b.onclick=()=>onclick(v);el.appendChild(b)}}
 function mark(el,cur){for(const b of el.children)b.classList.toggle('on',String(b.dataset.v)===String(cur))}
@@ -314,6 +367,8 @@ function gainLabel(g,max){if(R&&R.gain_names&&R.gain_names[g])return R.gain_name
 
 function render(){
   if(!R)return;
+  if((R.radio==='openx6x00'||R.radio==='openx6bt')&&RADIO!=='openx6x00')profile(R.radio);
+  const x6=RADIO==='openx6x00',x6200=x6&&R.model==='X6200';
   const ready=R.ready;document.body.classList.toggle('off',!ready);document.body.classList.toggle('tx',!!R.tx);
   /* With no link, why, as the knob's face says it -- and, with more than one
      UberSDR in the list, which one: the one in use, or the next it tries. */
@@ -323,7 +378,8 @@ function render(){
   $('freq').innerHTML=(ready?fmt(R.freq):'--.---.---')+'<small>MHz</small>';
   stepsSync();
   $('modetag').textContent=ML[R.mode]||(R.mode||'--').toUpperCase();
-  $('filtag').textContent=R.filter?('FIL'+R.filter):((R.hi-R.lo)>0?(R.hi-R.lo)+' Hz':'--');
+  const width=x6?x6Width():R.hi-R.lo;
+  $('filtag').textContent=R.filter?('FIL'+R.filter):(width>0?width+' Hz':'--');
   $('rittag').hidden=!R.rit;$('rittag').textContent='RIT '+(R.rit>0?'+':'')+R.rit;
   $('rxtag').hidden=!(R.n_rx>1);$('rxtag').textContent=R.rx?'SUB':'MAIN';
   $('txbadge').hidden=!R.tx;
@@ -357,11 +413,13 @@ function render(){
   else{
   // bands: 2 m and 70 cm only where the radio tunes that high
   const bands=BANDS.filter(b=>b[1]<=(R.f_max||60000000));
+  if(x6200)bands.push(['FM',100000000,87500000,108000000],['AIR',118000000,118000000,137000000]);
   if($('bands').children.length!==bands.length)btns($('bands'),bands.map(b=>[b[1],b[0]]),hz=>set({freq:hz}));
-  const cur=[...bands].reverse().find(b=>Math.abs(R.freq-b[1])<Math.max(500000,b[1]*0.05));mark($('bands'),cur?cur[1]:'');
+  const cur=[...bands].reverse().find(b=>b.length>2?R.freq>=b[2]&&R.freq<=b[3]:
+    Math.abs(R.freq-b[1])<Math.max(500000,b[1]*0.05));mark($('bands'),cur?cur[1]:'');
   }
-  mark($('modes'),R.mode);
-  if(R.filter){if($('filters').dataset.kind!=='pre'){$('filters').dataset.kind='pre';btns($('filters'),[[1,'FIL1'],[2,'FIL2'],[3,'FIL3']],n=>set({filter:n}))}mark($('filters'),R.filter)}
+  if(x6)x6Controls(width);
+  else if(R.filter){if($('filters').dataset.kind!=='pre'){$('filters').dataset.kind='pre';btns($('filters'),[[1,'FIL1'],[2,'FIL2'],[3,'FIL3']],n=>set({filter:n}))}mark($('filters'),R.filter)}
   else if(RXONLY(RADIO)){const ws=UWID(R.mode),kind='u'+ws.join(',');
     if($('filters').dataset.kind!==kind){$('filters').dataset.kind=kind;btns($('filters'),ws.map(w=>[w,w<1000?w+'':(w/1000).toFixed(1)+'k']),w=>
       set(edges(R.mode,w)))}
@@ -369,6 +427,7 @@ function render(){
   else{if($('filters').dataset.kind!=='w'){$('filters').dataset.kind='w';btns($('filters'),WIDTHS.map(w=>[w,(w/1000).toFixed(1)+'k']),w=>{
       const l=lsbSide(R.mode);set(l?{lo:-w,hi:-100}:{lo:100,hi:w})})}
     const w=R.hi-R.lo;mark($('filters'),WIDTHS.reduce((a,b)=>Math.abs(b-w)<Math.abs(a-w)?b:a))}
+  mark($('modes'),R.mode);
   mark($('agcs'),R.agc);
   $('gainbox').hidden=!R.have_gain;
   if(R.have_gain){const items=[];for(let g=R.gain_min;g<=R.gain_max;g+=Math.max(1,R.gain_step))items.push([g,gainLabel(g,R.gain_max)]);
@@ -533,17 +592,22 @@ async function switchTo(i){
 }
 
 async function poll(){try{R=await (await fetch('/api/radio',{cache:'no-store'})).json();render()}
-  catch(e){const l=$('link');l.textContent='knob not answering';l.className='pill down'}
+  catch(e){cwTone=0;const l=$('link');l.textContent='knob not answering';l.className='pill down'}
   setTimeout(poll,700)}
 
-async function init(){
-  try{const c=await (await fetch('/api/config',{cache:'no-store'})).json();
-    RADIO=PAL[c.radio]?c.radio:'icom';
-    $('vol').value=c.vol;$('volv').textContent=c.vol;$('mic').value=c.mic;$('micv').textContent=c.mic}catch(e){}
+function profile(radio){
+  RADIO=radio==='openx6bt'?'openx6x00':PAL[radio]?radio:'icom';
   const p=PAL[RADIO],st=document.documentElement.style;for(const k in p)st.setProperty('--'+k,p[k]);
   btns($('modes'),MODES[RADIO].map(m=>[m,ML[m]]),m=>set({mode:m}));
   btns($('agcs'),AGCS[RADIO].map(a=>[a,a.toUpperCase()]),a=>set({agc:a}));
   $('gaincap').textContent=GAINCAP[RADIO];
+}
+async function init(){
+  let radio;
+  try{const c=await (await fetch('/api/config',{cache:'no-store'})).json();
+    radio=c.radio;
+    $('vol').value=c.vol;$('volv').textContent=c.vol;$('mic').value=c.mic;$('micv').textContent=c.mic}catch(e){}
+  profile(radio);
   if(RXONLY(RADIO)){
     /* Nothing to transmit: no RIT, no microphone -- and an UberSDR has no
      * AGC to choose. */
@@ -567,10 +631,9 @@ async function init(){
   /* The knob's own levels are saved with its settings: sent once, on letting go. */
   for(const [id,out] of [['vol','volv'],['mic','micv']]){const s=$(id);
     s.oninput=()=>{$(out).textContent=s.value};s.onchange=()=>knob(id,s.value)}
-  $('fform').onsubmit=e=>{e.preventDefault();const t=$('fin').value.trim().replace(',','.');if(!t)return;let f=parseFloat(t);
-    if(!isFinite(f))return toast('Not a frequency');
-    /* a point means MHz; a whole number below 100000 is kHz; above, Hz */
-    f=t.includes('.')?f*1e6:(f<100000?f*1e3:f);
+  $('fform').onsubmit=e=>{e.preventDefault();const t=$('fin').value.trim();if(!t)return;
+    const f=frequency(t);
+    if(!Number.isFinite(f))return toast('Not a frequency');
     /* An OpenWebRX tunes within the band it is on: another is chosen as a band. */
     const O=R&&R.owrx;
     if(O&&O.rate>0&&Math.abs(f-O.center)>O.rate/2)
