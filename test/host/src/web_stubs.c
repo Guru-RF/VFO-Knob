@@ -227,7 +227,7 @@ void bt_link_update_status(bt_link_upd_t *out) { memset(out, 0, sizeof *out); }
 void ui_screen_set(const net_screen_t *s) { (void)s; }
 void ui_clock_changed(void) {}
 void ui_set_brightness(uint8_t percent) { (void)percent; }
-void ui_set_turned(bool turned) { (void)turned; }
+void ui_set_turned(bool turned) { shim_say("@UI_TURNED %d", turned); }
 bool ui_level_open(void) { return true; }
 void ui_trim_changed(void) {}
 void ui_set_levels(uint8_t volume, uint8_t mic) { (void)volume; (void)mic; }

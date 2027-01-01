@@ -12,6 +12,7 @@ rule whatever the attribute says, unless the stylesheet says otherwise.
          a firmware has not, the settings beside it kept, net_prov never
          called. icom: both there, 0 until set; set, read back; the uplink
          clamped to its three, a step that is no channel's left as it was.
+  turn   saving the same cable position again reapplies the rotation.
   page   all but icom: no row and no note for either, before the
          knob's settings arrive, after, and read again; a save sends
          neither. icom: none before the settings arrive; then both rows and
@@ -21,7 +22,7 @@ rule whatever the attribute says, unless the stylesheet says otherwise.
 
   cfg_web.py --svx BIN --icom BIN --icombt BIN --openx6bt BIN --openx6x00 BIN
              [--chromium PATH]
-             [--only api,page] [--shots DIR] [-v]
+             [--only api,turn,page] [--shots DIR] [-v]
 
 --shots DIR: a picture of each page (PNG), for a person to look at.
 Loopback only."""
@@ -146,6 +147,16 @@ def case_api():
         check(k.api("/api/config")[1].get("chstep") == 25000, "icom: chstep=7, no channel's step, left as it was")
         st, s = k.api("/api/status")
         check(st == 200 and s.get("chstep") == 25000, f"icom: /api/status has the step ({s.get('chstep')!r})")
+
+
+def case_turn():
+    with Boot(ARGS.icom) as k:
+        positions = (0, 0, 1, 1)
+        statuses = [k.api("/api/config", {"turn": str(v)})[0] for v in positions]
+        expected = [f"@UI_TURNED {v}" for v in positions]
+        rotated = k.until(lambda: said(k, "@UI_TURNED") == expected, 2, "one rotation per save")
+        check(all(st == 200 for st in statuses) and rotated,
+              f"saving top twice and bottom twice reapplies each position ({said(k, '@UI_TURNED')!r})")
 
 
 # ------------------------------------------------------------------ the page
@@ -276,7 +287,7 @@ def case_page():
     page_icom()
 
 
-CASES = ["api", "page"]
+CASES = ["api", "turn", "page"]
 
 
 def main():

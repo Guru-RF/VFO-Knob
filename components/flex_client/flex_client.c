@@ -136,6 +136,8 @@ static const char *TAG = "flex";
 #define PCC_WFALL      0x8004        /* ...and its waterfall's tiles */
 #define PCC_OPUS       0x8005
 
+#define PAN_FPS_IDLE   1             /* nobody looking: the radio refuses fps=0 (50000016) */
+
 /* ----------------------------------------------------------------- state */
 
 typedef struct {
@@ -607,7 +609,7 @@ static void on_udp(const uint8_t *p, int n, uint32_t t)
         on_meters(pay, pn, t);
 #if VFO_HAS_PAN
     } else if (pcc == PCC_FFT && (type == 1 || type == 3) && sid == C.pan &&
-               C.own && C.fps > 0 && pan_wanted() && !S.tx && S.ptt.state == PTT_IDLE &&
+               C.own && C.fps > PAN_FPS_IDLE && pan_wanted() && !S.tx && S.ptt.state == PTT_IDLE &&
                C.display.center && C.display.span) {
         if (!C.fft) C.fft = heap_caps_calloc(1, sizeof *C.fft, MALLOC_CAP_SPIRAM);
         if (C.fft && flex_fft_add(C.fft, pay, pn)) {
@@ -2061,6 +2063,9 @@ static void setup_step(uint32_t t)
  * changes its geometry, levels or stream rate. */
 static void tame_pan(void)
 {
+    /* A slice status can name the panadapter before we choose a station.
+     * Wait for the GUI or bind reply before consuming the one-time setup. */
+    if (!C.registered) return;
     if (!C.pan_tamed && C.pan) {
         C.pan_tamed = true;
         cmd(P_RFGAIN_INFO, "display pan rfgain_info 0x%08lX", (unsigned long)C.pan);
@@ -2075,14 +2080,14 @@ static void tame_pan(void)
     }
 #if VFO_HAS_PAN
     if (C.own && C.pan) {
-        int fps = 0;
+        int fps = PAN_FPS_IDLE;
         if (pan_wanted() && !S.tx && S.ptt.state == PTT_IDLE) {
             spectrum_cfg_t cfg;
             spectrum_read(&cfg);
             fps = cfg.v[SP_FPS];
         }
         if (fps != C.fps) {
-            if (fps && C.fps <= 0) {
+            if (fps > PAN_FPS_IDLE && C.fps <= PAN_FPS_IDLE) {
                 cmd(P_NONE, "display pan set 0x%08lX xpixels=%d ypixels=256",
                     (unsigned long)C.pan, FLEX_BINS);
                 if (C.display.high <= C.display.low) {

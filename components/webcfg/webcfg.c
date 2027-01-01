@@ -576,9 +576,8 @@ static esp_err_t config_post(httpd_req_t *r)
         net_prov_save_brightness((uint8_t)clampl(v, NET_PROV_BRIGHT_MIN, 100));
         ui_set_brightness(net_prov_brightness());
     }
-    /* Sent with every Save: the face turned, and drawn again whole, only
-     * when it changes. */
-    if (field_num(body, "turn", &v) && (v == 0 || v == 1) && v != net_prov_turned()) {
+    /* Reapply on every save. The glass can turn independently of the stored position. */
+    if (field_num(body, "turn", &v) && (v == 0 || v == 1)) {
         net_prov_save_turned(v);
         ui_set_turned(net_prov_turned());
     }

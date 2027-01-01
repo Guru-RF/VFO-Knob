@@ -412,13 +412,69 @@ static void base(void)
 #include "pan_samples.h"
 static spectrum_cfg_t profile = { .v = { SP_CLASSIC, -1, 30, 0, 0, -135, -45, 1, 1 } };
 static uint32_t revision = 1;
-#if VFO_RADIO_ICOM || VFO_RADIO_MULTIFLEX
+#if VFO_RADIO_MULTIFLEX
+#include <stdatomic.h>
+#include "esp_heap_caps.h"
+#include "flex_pan.h"
+#include "freertos/FreeRTOS.h"
+#include "ptt_fsm.h"
+static struct {
+    bool registered, own, pan_tamed, wf_tamed;
+    uint32_t pan, waterfall, rx_stream, udp_last, udp_gap_max, udp_n[4], udp_b[4];
+    int fps;
+    pan_samples_t display;
+    flex_fft_t *fft;
+} C;
+static struct {
+    bool tx, audio_suspend;
+    ptt_fsm_t ptt;
+    int64_t f_committed;
+    uint32_t rx_last, rx_gap_max, rx_packets, rx_lost;
+} S;
+enum { P_NONE, P_RFGAIN_INFO };
+static unsigned gain_queries, pan_changes, refused;
+static char sent[96];                  /* the last command */
+/* The radio takes a frame a second and up. It answers fps=0 with 50000016,
+ * a malformed command. */
+static void cmd(int what, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(sent, sizeof sent, fmt, ap);
+    va_end(ap);
+    if (what == P_RFGAIN_INFO) ++gain_queries;
+    else ++pan_changes;
+    const char *fps = strstr(sent, " fps=");
+    if (fps && atoi(fps + 5) < 1) ++refused;
+}
+/* No audio and no meters here. */
+static void *const s_rxq = NULL;
+#define xRingbufferSend(q, item, n, wait) pdTRUE
+static void on_meters(const uint8_t *p, size_t n, uint32_t t) { (void)p; (void)n; (void)t; }
+#include "obj/flex_pan.inc"
+
+/* One frame as a FLEX-8600 on SmartSDR v4 sends it: a word of zeros follows
+ * the bins, in the header's size but with its trailer bit clear. The peak is
+ * in the middle, the rest at the floor. */
+static void flex_frame(void)
+{
+    enum { AT = 28 + 12, LEN = AT + 2 * FLEX_BINS + 4 };
+    static uint8_t count;
+    uint8_t p[LEN] = { 0x38, 0x50, LEN / 4 >> 8, LEN / 4 & 0xff, 0x40, 0, 0, 0,
+                       0, 0, 0x1c, 0x2d, 0x53, 0x4c, 0x80, 0x03, 0x6a, 0xd6, 0xc8, 0x7f,
+                       [30] = FLEX_BINS >> 8, FLEX_BINS & 0xff, 0, 2, FLEX_BINS >> 8, FLEX_BINS & 0xff,
+                       [39] = ++count };
+    for (int i = 0; i < FLEX_BINS; i++) p[AT + 2 * i + 1] = i == FLEX_BINS / 2 ? 0 : 255;
+    on_udp(p, sizeof p, now_ms);
+}
+#elif VFO_RADIO_ICOM
 bool pan_available(void) { return true; }
 #endif
 uint32_t spectrum_read(spectrum_cfg_t *out) { *out = profile; return revision; }
 bool spectrum_save(const spectrum_cfg_t *cfg, uint32_t rev)
 {
     if (rev != revision || !spectrum_valid(cfg)) return false;
+    if (!memcmp(cfg, &profile, sizeof profile)) return true;  /* as in net_prov */
     profile = *cfg;
     ++revision;
     return true;
@@ -468,19 +524,65 @@ static void waterfall(void)
 {
     base();
     settle();
+#if VFO_RADIO_MULTIFLEX
+    where = "DIAL FOR has a live meter but leaves the other station's panadapter alone";
+    C.registered = true;
+    C.pan = 0x40000000;
+    tame_pan();
+    tame_pan();
+    tap_at(180, 55, 80); run(100);
+    CHECK(!pan_available() && !pan_wanted() && profile.v[SP_VIEW] == SP_CLASSIC);
+    CHECK(gain_queries == 1 && pan_changes == 0);
+
+    where = "a slice announces its panadapter before STATION OWN registration";
+    memset(&C, 0, sizeof C);
+    C.pan = 0x40000000;
+    tame_pan();
+    CHECK(!pan_available() && gain_queries == 1 && pan_changes == 0);
+    C.own = C.registered = true;
+    tame_pan();
+    CHECK(pan_available() && C.display.count == FLEX_BINS && C.display.scale == 255);
+#endif
     where = "No samples: the ordinary dial stays in place, no plot allocated";
     uint32_t children = lv_obj_get_child_count(lv_screen_active());
     tap_at(180, 55, 80); run(100);
+    CHECK(profile.v[SP_VIEW] == SP_COMBINED);
+#if VFO_RADIO_MULTIFLEX
+    tame_pan();
+    CHECK(C.fps == profile.v[SP_FPS] && gain_queries == 2);
+#endif
     CHECK(pan_wanted() && lv_obj_get_child_count(lv_screen_active()) == children);
     run(3100);
     CHECK(!pan_wanted() && lv_obj_get_child_count(lv_screen_active()) == children);
-
-    where = "A live row opens Combined, Panorama has no touch PTT, Classic stops the stream";
+#if VFO_RADIO_MULTIFLEX
+    tame_pan();
+    CHECK(!strcmp(sent, "display pan set 0x40000000 fps=1"));
+    C.display.center = S.f_committed = st.freq_hz;
+    C.display.span = 20000;
+#define LIVE_ROW() flex_frame()
+#else
     uint8_t bins[PAN_WIDTH] = { [76] = 255 };
     pan_samples_t row = { bins, PAN_WIDTH, 255, -135, -45, st.freq_hz, 20000 };
+#define LIVE_ROW() pan_submit(&row, st.freq_hz, now_ms)
+#endif
+    where = "Combined already saved, one tap retries after a timeout without changing the revision";
+    uint32_t saved = revision;
     tap_at(180, 55, 80); run(100);
-    pan_submit(&row, st.freq_hz, now_ms); run(100);
-    CHECK(shown("20 kHz"));
+    CHECK(revision == saved && pan_wanted());
+#if VFO_RADIO_MULTIFLEX
+    tame_pan();
+    CHECK(C.fps == profile.v[SP_FPS]);
+    where = "One packet as the radio sends it is one row";
+    flex_frame();
+    pan_line_t line = {0};
+    int64_t center = 0;
+    CHECK(pan_read(&line, &center) && !pan_read(NULL, NULL));
+    CHECK(center == st.freq_hz && line.level[152] == 255 && line.level[151] + line.level[153] == 0);
+    run(50);
+#endif
+    where = "A live row opens Combined, Panorama has no touch PTT, Classic stops the stream";
+    LIVE_ROW(); run(100);
+    CHECK(profile.v[SP_VIEW] == SP_COMBINED && shown("20 kHz"));
     tap_at(180, 190, 900);
     CHECK(ui_edit_active() && shown("Width"));
     tap_at(180, 170, 80);
@@ -492,12 +594,17 @@ static void waterfall(void)
     tap_at(180, 170, 80); run(100);
     CHECK(!ui_edit_active() && spectrum_span(&profile, st.freq_hz) == 5);
     tap_at(180, 55, 80); run(100);
-    pan_submit(&row, st.freq_hz, now_ms); run(100);
+    LIVE_ROW(); run(100);
     CHECK(profile.v[SP_VIEW] == SP_PANORAMA && shown("10 kHz"));
     tap_at(SLAB_X, SLAB_Y, 80); settle();
     CHECK(!ptt());
     tap_at(180, 40, 80); run(100);
     CHECK(!pan_wanted() && !shown("10 kHz"));
+#if VFO_RADIO_MULTIFLEX
+    where = "The radio refused no command, from the connection to Classic again";
+    tame_pan();
+    CHECK(!strcmp(sent, "display pan set 0x40000000 fps=1") && !refused);
+#endif
 #if VFO_RADIO_ICOM
     ic9700_scope();
 #endif

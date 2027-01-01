@@ -11,11 +11,12 @@ layout (`tools/mkdocs.py`); the orange marks are what your hand does.
 
 As its own station, the knob uses the slice’s panadapter FFT over VITA-49.
 Tap the S-meter to cycle through Classic, Combined and Panorama. Classic
-requests zero frames per second. Combined keeps touch PTT and Panorama
-hides it. Hold the plot to adjust the span with the dial, or save a default
-and band overrides under **Spectrum & waterfall**. The window fits within
-the panadapter’s coverage. When dialling for another station, the knob
-keeps the Classic dial and leaves that station’s display alone.
+requests one frame per second, because the radio refuses zero. Combined keeps
+touch PTT and Panorama hides it. Hold the plot to adjust the span with the
+dial, or save a default and band overrides under **Spectrum & waterfall**.
+The window fits within the panadapter’s coverage. When dialling for another
+station, the knob keeps the Classic dial and leaves that station’s display
+alone.
 
 ## Before you start: the radio
 
